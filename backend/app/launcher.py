@@ -140,7 +140,7 @@ class Launcher:
     # ------------------------------------------------------------------ the tunnel
     def _tunnel_text(self) -> str:
         try:
-            return self._tunnel_log.read_text(encoding="utf-8", errors="ignore")[-6000:]
+            return self._tunnel_log.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             return ""
 
@@ -148,15 +148,18 @@ class Launcher:
         if not self._manage_tunnel or not self._cloudflared or not Path(self._cloudflared).exists():
             return
         if self.tunnel is not None and self.tunnel.poll() is None:
-            tail = self._tunnel_text().splitlines()[-6:]
+            text = self._tunnel_text()
+            tail = text[-6000:].splitlines()[-6:]
             if any(marker in line for line in tail for marker in TUNNEL_DEAD):  # Cloudflare deleted it: a new one gets a new address
                 logger.warning("The tunnel was deleted by Cloudflare: starting a new one")
                 self.tunnel.terminate()
                 self.tunnel = None
             else:
-                match = TUNNEL_RE.findall(self._tunnel_text())
-                if match and match[-1] != self.tunnel_url:
-                    self.tunnel_url = match[-1]
+                # The address is printed near the START of cloudflared's log, followed by kilobytes of connection checks: look at the
+                # beginning, never only at the tail.
+                match = TUNNEL_RE.findall(text[:60000])
+                if match and match[0] != self.tunnel_url:
+                    self.tunnel_url = match[0]
                     (self._data / "tunnel_url.txt").write_text(self.tunnel_url + "\n", encoding="utf-8")
                     logger.info("Tunnel address: %s", self.tunnel_url)
                 return
@@ -254,6 +257,7 @@ async def amain() -> int:
     settings.ensure_dirs()
     assert settings.data_dir is not None and settings.log_dir is not None
     logging.basicConfig(filename=str(settings.log_dir / "launcher.log"), level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per poll every 5 seconds would be megabytes a day
     client = None
     if settings.supabase_url and settings.supabase_publishable_key:
         client = SupabaseClient(settings.supabase_url, settings.supabase_publishable_key, CredentialStore(settings.data_dir))

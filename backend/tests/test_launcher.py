@@ -352,14 +352,16 @@ async def test_the_tunnel_is_started_its_address_saved_and_a_deleted_tunnel_repl
     tunnel_calls = [s for s in r.spawned if "cloudflared" in s[0][0]]
     assert tunnel_calls and "--url" in tunnel_calls[0][0] and "http://127.0.0.1:8787" in tunnel_calls[0][0]
     log = r.tmp / "logs" / "cloudflared.log"
-    log.write_text('INF Your quick Tunnel has been created! https://alpha-beta-gamma.trycloudflare.com\
-', encoding="utf-8")
+    # cloudflared prints the address near the START of its log, followed by kilobytes of connection checks (a real one is ~7 KB)
+    nl = chr(10)
+    checks = ('{"level":"info","component":"TCP Connectivity","status":"pass","details":"HTTP/2 connection successful"}' + nl) * 120
+    log.write_text('{"message":"|  https://alpha-beta-gamma.trycloudflare.com   |"}' + nl + checks, encoding="utf-8")
+    assert len(log.read_text()) > 10000
     await r.l.tick()
     assert r.l.tunnel_url == "https://alpha-beta-gamma.trycloudflare.com"
     assert (r.tmp / "tunnel_url.txt").read_text().strip() == "https://alpha-beta-gamma.trycloudflare.com"
     before = len([s for s in r.spawned if "cloudflared" in s[0][0]])
-    log.write_text(log.read_text() + 'ERR Register tunnel error from server side: Unauthorized: Tunnel not found\
-', encoding="utf-8")
+    log.write_text(log.read_text() + "ERR Register tunnel error from server side: Unauthorized: Tunnel not found" + nl, encoding="utf-8")
     await r.l.tick()  # Cloudflare deleted it (it did, after 6 days): a new one is started
     assert len([s for s in r.spawned if "cloudflared" in s[0][0]]) == before + 1 and r.l.tunnel_url is None
 
