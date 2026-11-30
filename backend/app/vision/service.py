@@ -31,8 +31,10 @@ CAPTION_PROMPT = (
     "This is a frame from a live stream{about}. Describe what is happening in ONE sentence of at most 30 words: what the player or the "
     "people on screen are doing, where they are, and anything notable (vehicles, people, weapons, a mission marker, danger). If a person "
     "is visible in a small corner camera, that is the streamer: say in a few words how they look (focused, laughing, bored). Describe "
-    "only what you can actually see. Do not read out text, usernames, numbers, links or personal information. If you cannot tell what "
-    "it shows, answer exactly: unclear"
+    "only what you can actually see. Do not read out text, usernames, numbers, links or personal information. The picture may be a web "
+    "page with a video player: describe ONLY what happens inside the video itself, and ignore the chat panel, the sidebar, menus, the "
+    "browser and any text; never describe what viewers are saying or that people are chatting. If you cannot tell what it shows, answer "
+    "exactly: unclear"
 )
 
 
@@ -55,6 +57,18 @@ def clean_caption(text: str, lexicon: Any = None) -> str | None:
     if lexicon is not None and (lexicon.matches_banned(line) or lexicon.matches_injection(line) or lexicon.matches_abuse(line)):
         return None
     return line[:1].upper() + line[1:]
+
+
+# A window that shows a stream's PAGE also shows its chat, and the chat is full of what the bot itself said: it read those lines back as
+# "what is on screen" and talked about them again (speed records, the best getaway vehicle, over and over). A description that is about the
+# page, the chat or the viewers, and not about the picture, is refused.
+PAGE_WORDS = re.compile(r"\b(?:viewers?|chat|chatting|comments?|subscribers?|followers?|live ?stream(?:ing)?|kick|twitch|youtube|browser|web ?page|website|sidebar)\b", re.I)
+PAGE_ERROR = ("the picture shows the stream's page and its chat, not just the video, and the description was about the chat: show only the "
+              "video in the window you picked (full screen, or a window with just the player)")
+
+
+def describes_the_page(text: str) -> bool:
+    return bool(PAGE_WORDS.search(text or ""))
 
 
 def similarity(a: str, b: str) -> float:
@@ -194,6 +208,9 @@ class VisionService:
         finally:
             image = b""  # the picture is not kept
         if text is None:  # the model was busy after all
+            return None
+        if describes_the_page(text):
+            self._fail(PAGE_ERROR)
             return None
         self.error, self._failures = None, 0
         self.looks += 1

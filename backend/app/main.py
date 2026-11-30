@@ -302,14 +302,24 @@ def create_app(
             """Kick says the streamer put another game on the stream the bot is in: the topic follows, and what GUY said about the old
             game (and what people online said about it) is not carried into the new one."""
             if await topic.category_seen(target_id, category, previous):
-                context.forget_bot_lines()
-                generator.forget_recent()
-                social.clear()
-                social.wake()
                 logger.info("The stream's game on Kick is now '%s': the topic follows it", category)
+
+        def on_game_changed() -> None:
+            """The stream is about another game now (a change on Kick, or the streamer typed another one): the notes GUY wrote about the old
+            game, what it said about it and what people online said about it must not follow it into the new one. (The notes summarised the
+            chat and the picture, and kept bringing the old game back: Lucia and the speed record, an hour after the stream changed.)"""
+            focus = topic.focus_id
+            if focus:
+                learning.forget_stream(focus)
+                learning.on_focus(focus)
+            context.forget_bot_lines()
+            generator.forget_recent()
+            social.clear()
+            social.wake()
 
         director.on_focus = on_focus
         director.on_category = on_category
+        topic.on_game_changed = on_game_changed
         app.state.container = Container(
             settings=cfg, engine=engine, repo=repo, ollama=ollama, model_manager=model_manager,
             generator=generator, processor=processor, session_manager=session_manager, metrics=metrics,

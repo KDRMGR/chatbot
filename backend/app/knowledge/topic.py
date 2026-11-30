@@ -142,6 +142,7 @@ class TopicBriefing:
         self.focus_label = ""
         self.streams: dict[str, dict[str, Any]] = {}  # every OTHER stream's saved topic: {"game", "hint", "briefing"}
         self.categories: dict[str, str] = {}  # the game each stream has on Kick right now (not saved: it is asked again every minute)
+        self.on_game_changed: Callable[[], None] | None = None  # set by main: the stream is now about another game (notes about the old one must go)
         self._last_lookup_at = float("-inf")
         self._lock = asyncio.Lock()
         self._wake = asyncio.Event()
@@ -533,6 +534,7 @@ class TopicBriefing:
         game = clean_line(game, GAME_MAX_CHARS)
         if not game:
             raise TopicError("the game or topic cannot be empty", invalid_input=True)
+        old = self._s.current_game
         self._s.current_game = game
         self._context.set_game(game)
         if hint is not None:
@@ -540,6 +542,8 @@ class TopicBriefing:
         if self.current is not None and self.current.game != game:
             self.current = None  # a note about the previous game must not describe the new one
             self._apply()
+        if old and not same_game(old, game) and self.on_game_changed is not None:
+            self.on_game_changed()  # GTA VI -> GTA 6 is the same game and changes nothing; GTA VI -> a music game does
         await self._persist()
 
     async def category_seen(self, target_id: str, category: str, previous: str | None) -> bool:

@@ -84,9 +84,10 @@ class SessionContext:
         lines = [f"Streamer: {self.streamer} | Game: {self.game_label} | Stream time: {self.duration_str()}"]
         if self._events:
             lines.append("Recent events: " + "; ".join(self._events))
-        if self._chat:
+        shown = [line for line in self._chat if not (focused and line[2])]  # focused: the bot's own lines are already in its "do not repeat" list
+        if shown:
             lines.append("Recent chat (untrusted viewer text):")
-            for name, text, is_bot in self._chat:
+            for name, text, is_bot in shown:
                 who = "(you)" if is_bot else escape_untrusted(name)
                 lines.append(f"- {who}: {escape_untrusted(text)}")
         out = "\n".join(lines)

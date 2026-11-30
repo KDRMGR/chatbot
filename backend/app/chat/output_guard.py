@@ -295,6 +295,7 @@ def clean_reply(
         if len(mine) >= 3:
             for previous in recent[-8:]:
                 theirs = _content_words(previous)
-                if len(theirs) >= 3 and len(mine & theirs) / min(len(mine), len(theirs)) >= 0.6:
+                shared = len(mine & theirs)
+                if len(theirs) >= 3 and shared >= 2 and shared / min(len(mine), len(theirs)) >= 0.4:
                     return GuardResult(None, "repeat")  # about the same things as one of the last eight
     return GuardResult(text, None)

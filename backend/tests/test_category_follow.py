@@ -121,3 +121,43 @@ async def test_a_stream_that_is_not_live_reports_no_category():
     rig.director.on_category = on_category
     await rig.director.tick()
     assert seen == []  # the category of a stream that is not on says nothing about now
+
+
+# ---------------------------------------------------------------------------- a new game wipes what was learned about the old one
+async def test_the_topic_tells_main_when_the_game_really_changes_and_not_when_it_is_only_renamed():
+    topic, s, _ = topic_for(game="GTA VI", hint="")
+    calls: list[int] = []
+    topic.on_game_changed = lambda: calls.append(1)
+    await topic.set_game("GTA 6")  # the same game under another name
+    await topic.set_game("Grand Theft Auto VI (GTA)")
+    assert calls == []
+    await topic.set_game("Terraria")
+    assert calls == [1]
+    empty, _, _ = topic_for(game="", hint="")
+    empty.on_game_changed = lambda: calls.append(2)
+    await empty.set_game("Terraria")  # the first topic ever set: nothing to forget
+    assert calls == [1]
+
+
+async def test_another_game_drops_the_stream_notes_the_bots_old_lines_and_what_was_said_about_the_old_game(make_app_client):
+    """A summary of the chat and the picture ("Lucia's fast driving, a speed record") kept bringing the old game back an hour after the stream changed."""
+    client, app = await make_app_client()
+    c = app.state.container
+    c.topic.focus_id = "kick-own"
+    c.learning.focus_id = "kick-own"
+    c.learning.streams["kick-own"] = {"summary": "Lucia drives a yellow truck fast; chat talks about a speed record.", "updated": 0}
+    c.context.memory_note = c.learning.streams["kick-own"]["summary"]
+    c.context.add_chat("StealthModeGG", "hello chat")
+    c.context.add_chat("GUY", "Lucia is fast", is_bot=True)
+    c.generator._recent.add("kick", "Lucia is fast")
+    c.social.items = [{"source": "Reddit", "text": "GTA VI soundtrack is number one"}]
+    c.context.buzz = ["Reddit: GTA VI soundtrack is number one"]
+    await client.post("/api/topic", json={"game": "GTA VI", "hint": ""})  # the first topic: nothing was learned about another game
+    assert c.learning.streams["kick-own"]["summary"]
+    await client.post("/api/topic", json={"game": "GTA 6", "hint": ""})  # renamed, same game: everything stays
+    assert c.learning.streams["kick-own"]["summary"] and c.context.memory_note and c.context.buzz and c.generator._recent.all()
+    out = await client.post("/api/topic", json={"game": "pop'n music Lively", "hint": ""})
+    assert out.status_code == 200
+    assert "kick-own" not in c.learning.streams and c.context.memory_note == ""  # the notes about the old game are gone
+    assert c.generator._recent.all() == [] and c.context.buzz == []  # so is what was said about it
+    assert not any(is_bot for _, _, is_bot in c.context._chat) and any(not is_bot for _, _, is_bot in c.context._chat)  # viewers' lines stay

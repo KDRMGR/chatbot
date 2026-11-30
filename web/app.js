@@ -673,7 +673,7 @@ function renderEyes(st) {
   help.textContent = v.source === "obs"
     ? "In OBS: Tools > WebSocket Server Settings > Enable (port 4455). If you set a password there, store it once with scripts\\obs_login.py."
     : v.source === "screen"
-      ? "Only the window you picked is captured: the rest of this PC is never in the picture. Chrome shows the tab that is in front, so keep the live tab in front. If the live is hidden behind other windows that is fine; if the window is minimized it cannot be seen."
+      ? "Only the window you picked is captured: the rest of this PC is never in the picture. Best source: open the player-only page https://player.kick.com/yourchannel in its own Chrome window (just the video, no chat) and pick that window. A normal Kick page also shows the chat, which holds the bot's own lines, and the bot may describe those instead of the game. Chrome shows the tab that is in front. A window hidden behind others is fine; a minimized one cannot be seen."
       : "";
 }
 

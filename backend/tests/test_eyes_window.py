@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from app.vision.capture import CaptureError
+from app.vision.service import CAPTION_PROMPT, describes_the_page
 from tests.supabase_fakes import STREAMER_ID
 from tests.test_relay import rig as relay_rig
 from tests.test_vision import make
@@ -73,6 +74,32 @@ async def test_the_window_list_comes_from_the_lister_only_when_asked_and_is_not_
     r = make(vision_window="")
     assert [w["id"] for w in await r.svc.windows()] == [111, 222]
     assert "windows" not in r.svc.snapshot()  # titles can be private: never part of what is polled and published
+
+
+# ---------------------------------------------------------------------------- the chat on the page is not "what is on screen"
+async def test_a_description_of_the_pages_chat_is_refused_so_the_bot_does_not_read_its_own_words_back():
+    """A window showing Kick's page also shows the chat, which holds the bot's own lines. The eyes described them ("viewers excitedly discuss a
+    speed record") and the bot then talked about speed records again, for days."""
+    r = make(vision_window="")
+    await r.svc.configure("screen", window_id=111)
+    r.models.reply = "A streamer is watching a live GTA VI stream where viewers excitedly discuss a speed record break and the best getaway vehicle."
+    assert await r.svc.look_once() is None
+    snap = r.svc.snapshot()
+    assert snap["state"] == "error" and "chat" in snap["error"] and snap["caption"] is None and r.ctx.screen_note == ""
+    assert r.svc._delay() > 30  # and it does not keep trying at full speed
+    r.models.reply = "A yellow pickup truck races along a highway at sunset while a police car follows."
+    r.svc._failures = 0
+    assert await r.svc.look_once() is not None and r.svc.snapshot()["state"] == "seeing"  # a description of the picture itself is fine
+    for fine in ("Two knights fight a dragon on a castle wall.", "A person with headphones laughs in a small corner camera while a boss fight plays.",
+                 "A race car drifts around a wet corner at night."):
+        assert not describes_the_page(fine), fine
+    for page in ("Viewers are discussing the game in the chat panel.", "A web page of the Kick streaming site.", "A YouTube video with comments below it."):
+        assert describes_the_page(page), page
+
+
+def test_the_caption_question_tells_the_model_to_ignore_the_page_and_the_chat():
+    assert "ONLY what happens inside the video" in CAPTION_PROMPT and "ignore the chat panel" in CAPTION_PROMPT
+    assert "never describe what viewers are saying" in CAPTION_PROMPT
 
 
 # ---------------------------------------------------------------------------- the local API

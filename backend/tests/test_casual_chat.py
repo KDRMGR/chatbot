@@ -188,3 +188,23 @@ async def test_the_fallback_message_never_says_the_voice_label(make_app_client, 
     fake_ollama.reply = "Arre yaar mast hai bhai!"  # refused in English mode every time: a prepared message is used
     result = await c.processor.submit(ChatMessage(platform=Platform.SIMULATOR, viewer_id="s", username="StealthModeGG (voice)", message="hello everyone, how is the stream"))
     assert result.source == "rule" and "(voice)" not in result.reply
+
+
+# ---------------------------------------------------------------------------- not riffing on its own words
+def test_an_unprompted_message_is_not_written_from_the_bots_own_last_lines():
+    """With nobody else in chat the bot's own line "NEXT Episode banner!" came back as "that note keeps appearing", four times."""
+    ctx = SessionContext("S", "pop'n music")
+    ctx.add_chat("GUY", "NEXT Episode banner! you're killing it", is_bot=True)
+    assert "NEXT Episode banner" in ctx.render(700)  # a reply to a viewer still sees the conversation
+    focused = ctx.render(700, focused=True)
+    assert "NEXT Episode" not in focused and "Recent chat" not in focused
+    ctx.add_chat("rahul", "kaun jeetega?")
+    both = ctx.render(700, focused=True)
+    assert "rahul: kaun jeetega?" in both and "NEXT Episode" not in both
+
+
+def test_two_shared_words_in_a_short_unprompted_message_are_the_same_topic_but_one_common_word_is_not():
+    recent = ["Wait, did anyone notice how that note keeps appearing?"]
+    assert guard("That note keeps popping up, seriously? You okay?", recent, strict_repeat=True).reason == "repeat"
+    assert guard("That note keeps popping up, seriously? You okay?", recent).text  # a reply to a viewer is not held to this
+    assert guard("Nobody has touched the drums for ages, seriously?", ["That drum solo earlier was great"], strict_repeat=True).text  # one word: fine
