@@ -58,15 +58,20 @@ create table if not exists public.bot_commands (
   id         bigint generated always as identity primary key,
   created_at timestamptz not null default now(),
   created_by uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  kind       text not null check (kind in (
-               'pause', 'resume', 'set_approval', 'set_ai', 'set_proactive', 'approve', 'reject',
-               'select_stream', 'add_stream', 'update_stream', 'remove_stream', 'stream_settings',
-               'set_topic', 'say')),
+  kind       text not null,  -- checked by bot_commands_kind_check below (a list that grows with the panel: see the migration after the table)
   payload    jsonb not null default '{}'::jsonb check (octet_length(payload::text) <= 4000),
   status     text not null default 'pending' check (status in ('pending', 'running', 'done', 'failed', 'rejected')),
   result     jsonb,
   handled_at timestamptz
 );
+-- Which kinds of command may be stored. Safe to run again: it is the list that must match backend/app/relay/service.py (COMMANDS plus
+-- 'say' and 'start_bot'); a kind that is missing here is refused by the DATABASE, so the panel button for it silently does nothing.
+alter table public.bot_commands drop constraint if exists bot_commands_kind_check;
+alter table public.bot_commands add constraint bot_commands_kind_check check (kind in (
+  'pause', 'resume', 'set_approval', 'set_ai', 'set_proactive', 'approve', 'reject',
+  'select_stream', 'add_stream', 'update_stream', 'remove_stream', 'stream_settings', 'set_topic', 'say',
+  'set_language', 'set_vision', 'look_now', 'set_research', 'set_learning', 'rate_reply', 'forget', 'refresh_social',
+  'restart_bot', 'shutdown_bot', 'start_bot'));
 create index if not exists bot_commands_pending on public.bot_commands (id) where status = 'pending';
 alter table public.bot_commands enable row level security;
 

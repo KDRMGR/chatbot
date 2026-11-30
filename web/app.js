@@ -175,6 +175,7 @@ const KIND_LABELS = {
   set_language: "Changing the language", set_vision: "Saving the eyes setting", look_now: "Taking a look at the stream", set_research: "Saving",
   set_learning: "Saving", rate_reply: "Saving your thumb", forget: "Forgetting", refresh_social: "Looking at what people online are saying",
   say: "GUY is answering what you said", restart_bot: "Restarting GUY", shutdown_bot: "Shutting GUY down",
+  start_bot: "Starting GUY on the PC (up to a minute)",
 };
 const SLOW_KINDS = new Set(["set_topic", "select_stream", "look_now", "add_stream", "refresh_social", "say", "set_vision", "set_language"]);
 const pending = new Map();
@@ -187,7 +188,7 @@ function track(kind) {
   const active = document.activeElement;
   const button = active instanceof HTMLButtonElement ? active : null;
   if (button) { button.classList.add("busy"); button.setAttribute("aria-busy", "true"); }
-  pending.set(id, { label: KIND_LABELS[kind] || "Working", since: Date.now(), button });
+  pending.set(id, { label: KIND_LABELS[kind] || "Working", kind, since: Date.now(), button });
   renderActivity();
   return id;
 }
@@ -203,13 +204,16 @@ function renderActivity() {
   let text = "", cls = "activity";
   if (restarting) {
     const s = Math.floor((now - restarting.since) / 1000);
-    text = restarting.what === "shutdown" ? `GUY is shutting down. It stays off until you start it again on the PC. (${s}s)` : `GUY is restarting... usually 20 to 40 seconds (${s}s)`;
+    text = restarting.what === "shutdown" ? `GUY is shutting down. It stays off until you press Start here. (${s}s)` : `GUY is restarting... usually 20 to 40 seconds (${s}s)`;
     if (s > 90) cls += " slow";
   } else if (pending.size) {
     const items = [...pending.values()];
     const longest = Math.max(...items.map((p) => (now - p.since) / 1000));
     text = items.map((p) => `${p.label}... ${Math.floor((now - p.since) / 1000)}s`).join("  ·  ");
-    if (longest > 30) { text += "  (taking longer than usual: the bot may be busy or offline)"; cls += " slow"; }
+    if (items.some((p) => p.kind === "start_bot")) {  // starting is slow because the AI model has to load: that is not "busy writing a reply"
+      if (longest > 100) { text += "  (taking too long: is the PC on, awake and online?)"; cls += " slow"; }
+      else text += "  (a start takes up to a minute)";
+    } else if (longest > 30) { text += "  (taking longer than usual: the bot may be busy or offline)"; cls += " slow"; }
     else if (longest > 8) text += "  (GUY is probably busy writing a reply: this is normal)";
   } else if (flash && now < flash.until) {
     text = flash.text; cls += " done";
@@ -242,8 +246,8 @@ async function sendTracked(kind, payload) {
     entry = { time: new Date(), kind, ok: false, text: r.status === 403 ? "Your role may not do that." : "Could not send the command." };
   } else {
     const id = r.data[0].id;
-    entry = { time: new Date(), kind, ok: false, text: "The bot did not answer in time. Is it online?" };
-    for (let i = 0; i < (SLOW_KINDS.has(kind) ? 60 : 25); i++) {
+    entry = { time: new Date(), kind, ok: false, text: kind === "start_bot" ? "Nothing started it. Is the PC on, awake and online, and is the launcher running?" : "The bot did not answer in time. Is it online?" };
+    for (let i = 0; i < (kind === "start_bot" ? 120 : SLOW_KINDS.has(kind) ? 60 : 25); i++) {
       await sleep(1000);
       const s = await rest("GET", `bot_commands?select=status,result&id=eq.${id}`);
       const row = s.ok && Array.isArray(s.data) ? s.data[0] : null;
@@ -262,14 +266,22 @@ async function sendTracked(kind, payload) {
 }
 
 /* ------------------------------------------------------------------ rendering */
+/* While GUY is down, the small launcher program on the PC (backend/app/launcher.py) publishes {launcher: {...}} in the bot's place. */
+let waitingLauncher = null;   // that launcher's state while GUY is down and the launcher is answering; otherwise null
+
 function render() {
-  const st = latest && latest.data ? latest.data : null;
+  const raw = latest && latest.data ? latest.data : null;
   const ageS = latest ? (Date.now() - Date.parse(latest.updated_at)) / 1000 : Infinity;
-  const online = ageS < ONLINE_WITHIN_S;
+  const fresh = ageS < ONLINE_WITHIN_S;
+  const launcherOnly = !!(raw && raw.launcher && !raw.status);
+  const online = fresh && !launcherOnly;
+  waitingLauncher = fresh && launcherOnly ? raw.launcher : null;
+  const st = launcherOnly ? null : raw;   // the launcher's note is not the bot's status
+  const tunnel = (raw && (raw.tunnel_url || (raw.launcher && raw.launcher.tunnel_url))) || null;
   const pill = $("pill-bot");
-  pill.className = `pill ${online ? "ok" : "bad"}`;
-  pill.textContent = latest ? (online ? "Bot: online" : `Bot: offline (seen ${ago(ageS)} ago)`) : "Bot: no data yet";
-  renderStatus(st, online);
+  pill.className = `pill ${online ? "ok" : waitingLauncher ? "warn" : "bad"}`;
+  pill.textContent = !latest ? "Bot: no data yet" : online ? "Bot: online" : waitingLauncher ? `Bot: ${waitingLauncher.state === "starting" || waitingLauncher.state === "booting" ? "starting" : "stopped"}` : `Bot: offline (seen ${ago(ageS)} ago)`;
+  renderStatus(st, online, waitingLauncher, tunnel);
   if (PAGE === "admin") { renderNow(st); renderControls(st); renderApprovals(st); renderStreams(st); renderTopic(st); renderEyes(st); renderPeople(st); renderLearning(st); renderPower(st, online); renderBuzz(st); }
   renderFeed(st);
   renderTalk(st, online);
@@ -295,9 +307,19 @@ function languageLabel(st) {
 function liveWord(t) { return t.live === true ? "LIVE" : t.live === false ? "offline" : "not checked"; }
 function liveClass(t) { return t.live === true ? "live" : t.live === false ? "offline" : ""; }
 
-function renderStatus(st, online) {
+function kickAddressRow(tunnel) {
+  return tunnel ? ["Kick address", `${tunnel}/kick/webhook`] : null;   // paste this into Kick's developer settings whenever it changes
+}
+
+function renderStatus(st, online, waiting, tunnel) {
   const body = $("status-body");
-  if (!st) { body.replaceChildren(el("p", { class: "hint", text: "Waiting for the bot to publish its status." })); return; }
+  if (!st) {
+    const nodes = [el("p", { class: "hint", text: waiting ? `${waiting.message}.` : "Waiting for the bot to publish its status." })];
+    const row = kickAddressRow(tunnel);
+    if (row) { const dl = el("dl", { class: "kv" }); dl.append(el("dt", { text: row[0] }), el("dd", { text: row[1] })); nodes.push(dl); }
+    body.replaceChildren(...nodes);
+    return;
+  }
   const kick = (st.status && st.status.adapters && st.status.adapters.kick) || null;
   const yt = (st.status && st.status.adapters && st.status.adapters.youtube) || null;
   const ai = (st.status && st.status.ai) || {};
@@ -314,6 +336,8 @@ function renderStatus(st, online) {
     ["AI", `${ai.active_model || "?"}${ai.primary_degraded ? " (backup model)" : ""}`],
     ["Queue", String((st.status && st.status.queue_size) ?? "?")],
   ];
+  const addr = kickAddressRow(tunnel || st.tunnel_url);
+  if (addr) rows.push(addr);
   const dl = el("dl", { class: "kv" });
   for (const [k, v] of rows) dl.append(el("dt", { text: k }), el("dd", { text: v }));
   body.replaceChildren(dl);
@@ -522,7 +546,19 @@ function renderPower(st, online) {
     flash = { text: `GUY is back (${took}s).`, until: Date.now() + 6000 };
   }
   if (restarting && restarting.what === "shutdown" && Date.now() - restarting.since > 20000) restarting = null;
-  if (!st || !online) { b.disabled = true; b.className = "power-btn"; b.textContent = "GUY is offline"; return; }
+  const gone = !st || !online;
+  for (const id of ["btn-restart", "btn-shutdown"]) { const x = $(id); if (x) x.disabled = gone; }   // a Restart queued for a bot that is down would fire when it returns
+  if (gone && waitingLauncher) {
+    const starting = waitingLauncher.state === "starting" || waitingLauncher.state === "booting";
+    b.disabled = starting;
+    b.className = `power-btn ${starting ? "half" : "start"}`;
+    b.textContent = starting ? "GUY is starting... (up to a minute)"
+      : waitingLauncher.state === "gave_up" ? "GUY keeps crashing: click to try starting it again"
+      : waitingLauncher.state === "crashed" ? "GUY crashed and restarts by itself shortly (click to start it now)"
+      : "GUY is stopped: click to START it";
+    return;
+  }
+  if (gone) { b.disabled = true; b.className = "power-btn"; b.textContent = "GUY is offline: nothing on the PC is answering (is it on, awake and online?)"; return; }
   const mode = powerMode(st);
   b.disabled = false;
   if (mode !== "off" && streamSwitchedOff(st)) {
@@ -544,7 +580,15 @@ function streamSwitchedOff(st) {
   return !focusOf(st) && disabledOwnStreams(st).length > 0;
 }
 
+async function startBot() {
+  sayAndHold("controls-msg", "Asking the PC to start GUY. It takes up to a minute...", "", 15000);
+  const entry = await send("start_bot");
+  const done = entry.ok ? (entry.result && entry.result.already_running ? "GUY was already running." : "GUY started and is joining the chat.") : entry.text;
+  sayAndHold("controls-msg", done, entry.ok ? "ok" : "error", 12000);
+}
+
 async function togglePower() {
+  if (waitingLauncher) { await startBot(); return; }
   const st = latest && latest.data;
   if (powerMode(st) !== "off" && streamSwitchedOff(st)) {  // on, but connected to nothing: reconnect instead of turning off
     for (const t of disabledOwnStreams(st)) {
@@ -565,7 +609,7 @@ async function togglePower() {
 
 async function restartBot(shutdown) {
   const question = shutdown
-    ? "Shut GUY down? It will stay off until you start it again on the PC (scripts\\start.bat). You will not be able to turn it on from here."
+    ? "Shut GUY down? It stays off until you press the Start button here (that works while the PC is on and the launcher is running)."
     : "Restart GUY? It goes quiet for about 20 to 40 seconds while it restarts.";
   if (!window.confirm(question)) return;
   restarting = { since: Date.now(), what: shutdown ? "shutdown" : "restart" };

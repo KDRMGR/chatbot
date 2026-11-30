@@ -110,7 +110,7 @@ async def test_a_streamer_can_only_say_things_everything_else_is_refused_and_not
     for cid, kind in ((pause, "pause"), (topic, "set_topic")):
         assert fake.command(cid)["status"] == "rejected" and f"streamer role cannot run '{kind}'" in fake.command(cid)["result"]["error"]
     assert fake.command(say)["status"] == "failed" and "not switched on" in fake.command(say)["result"]["error"]  # allowed, not enabled yet
-    assert ROLE_KINDS["streamer"] == {"say"} and ROLE_KINDS["admin"] == set(COMMANDS) | {"say"}
+    assert ROLE_KINDS["streamer"] == {"say"} and ROLE_KINDS["admin"] == set(COMMANDS) | {"say", "start_bot"}
     await svc.aclose()
 
 

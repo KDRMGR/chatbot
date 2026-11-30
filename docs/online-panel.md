@@ -49,7 +49,17 @@ sets them. Signing up must be switched off in the project, so strangers cannot e
 
 ## Commands the panel can send (`kind`)
 `pause`, `resume`, `set_approval`, `set_ai`, `set_proactive`, `approve`, `reject`, `select_stream`, `add_stream`, `update_stream`,
-`remove_stream`, `stream_settings`, `set_topic` (also for another stream via `target_id`, and `news`), `set_language`, and `say` (streamer/admin; voice replies are switched on).
+`remove_stream`, `stream_settings`, `set_topic` (also for another stream via `target_id`, and `news`), `set_language`, `set_vision`, `look_now`, `set_research`, `set_learning`, `rate_reply`, `forget`, `refresh_social`, `restart_bot`, `shutdown_bot`, `start_bot` (admin) and `say` (streamer/admin; voice replies are switched on).
+
+**The database refuses any kind that is not in its list** (`bot_commands_kind_check` in `supabase/schema.sql`), and the panel button for it then silently does nothing. That list had stopped at the first 14 kinds, so the language menu, the eyes, thumbs, Restart and Shut down never worked online until it was widened. `tests/test_launcher.py` now fails if the code knows a kind the schema does not list (or the other way round). After adding a kind, run the `alter table ... add constraint bot_commands_kind_check` block of `schema.sql` in the Supabase SQL editor.
+
+## Starting GUY from the panel (the launcher)
+A web page cannot start a program that is not running, so a tiny **launcher** (`backend/app/launcher.py`) is the part that always is. It starts at Windows login (Task Scheduler: `scripts\autostart.ps1` registers it, `scripts\autostart.ps1 -Remove` removes it, no administrator rights needed) and:
+* starts GUY when it is not running, and again after a **crash** (pauses of 10 s, 30 s, 1 min, 2 min, 5 min; it gives up after 5 crashes in 10 minutes and the panel says so). A GUY you stopped on purpose (the panel's **Shut down**) is left stopped;
+* while GUY is down, tells the panel (in the same `bot_status` row GUY normally fills), so the big button becomes a blue **Start GUY** and the top says "stopped" or "starting" instead of just "offline". Press it: the launcher starts GUY (30 to 60 seconds, the AI model loads) and reports back. Admin only; a Start older than 5 minutes (pressed while the PC was off) is refused instead of firing later;
+* keeps the Cloudflare quick tunnel alive for Kick (restarts it when Cloudflare deletes it) and writes its address to `tunnel_url.txt`; the panel's Status card shows **Kick address**, the line to paste into Kick's developer settings. A quick tunnel gets a **new address every time it starts**: a permanent one needs a Cloudflare account and a domain.
+
+It logs to `%LOCALAPPDATA%\stealthbot\logs\launcher.log` (GUY's own output: `bot.out.log`). If the PC is off, asleep or offline, nothing can start GUY: the panel then says "nothing on the PC is answering".
 
 ## Hold-to-speak (built; the microphone itself is untested)
 **Push-to-talk on the Space bar:** hold Space anywhere on the talk screen (/streamer) instead of the button. It never steals a space you are typing (text boxes, menus), ignores Ctrl/Alt combinations, and on the admin page only works when nothing else has the focus, so Space still presses a focused button there. Releasing the bar, switching tab or leaving the window ends it.

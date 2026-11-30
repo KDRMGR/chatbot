@@ -51,7 +51,7 @@ COMMANDS: dict[str, tuple[str, frozenset[str]]] = {
     "shutdown_bot": ("/api/control/stop", frozenset({"restart"})),  # it stays off until it is started again on the PC
 }
 ROLE_KINDS: dict[str, frozenset[str]] = {
-    "admin": frozenset(COMMANDS) | {"say"},
+    "admin": frozenset(COMMANDS) | {"say", "start_bot"},  # start_bot is answered here ("already running") or by the launcher when the bot is down
     "streamer": frozenset({"say"}),  # the hold-to-speak role: it can talk, nothing else
 }
 _ID_RE = {"approve": r"\d{1,9}", "reject": r"\d{1,9}", "update_stream": r"[a-z0-9-]{3,40}", "remove_stream": r"[a-z0-9-]{3,40}"}
@@ -142,6 +142,8 @@ class RelayService:
             return "rejected", {"error": f"the {role} role cannot run '{kind}'"}
         if not isinstance(payload, dict):
             return "rejected", {"error": "the payload must be an object"}
+        if kind == "start_bot":  # reaching this line means the bot is running; if it were not, the launcher (app/launcher.py) takes this command
+            return "done", {"ok": True, "already_running": True}
         if kind == "say":
             return await self._say(payload, role, creator)
         path, fields = COMMANDS[kind]
@@ -197,12 +199,20 @@ class RelayService:
         # who the bot can be: only names and what each is for (the prompts stay on this PC)
         characters = [{"name": str(p.get("name"))[:30], "enabled": bool(p.get("enabled")), "description": str(p.get("description"))[:120],
                        "ready_in_s": p.get("ready_in_s")} for p in (people or [])[:10]]
-        data = {"v": 1, "published_at": self._now().isoformat(), "status": status, "streams": streams, "topic": topic,
+        data = {"v": 1, "published_at": self._now().isoformat(), "tunnel_url": self._tunnel_url(), "status": status, "streams": streams, "topic": topic,
                 "approvals": approvals, "feed": lines, "relay": self.public_state(), "language": language,
                 "personalities": characters, "vision": vision, "learning": learning, "research": research, "social": social}
         if len(json.dumps(data)) > STATUS_MAX_BYTES:
             data["feed"] = lines[:5]
         return data
+
+    def _tunnel_url(self) -> str | None:
+        """The address Kick's chat reaches the bot at (written by the launcher), so the panel can show it from anywhere."""
+        try:
+            text = (self._s.data_dir / "tunnel_url.txt").read_text(encoding="utf-8").strip()
+        except (OSError, AttributeError, TypeError):
+            return None
+        return text if re.fullmatch(r"https://[a-z0-9-]+\.trycloudflare\.com", text) else None
 
     async def publish_status(self) -> None:
         await self._client.publish_status(await self.build_status())
