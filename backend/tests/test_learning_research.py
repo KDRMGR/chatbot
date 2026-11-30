@@ -552,7 +552,7 @@ async def test_what_the_eyes_see_is_in_the_prompt_of_the_next_reply(make_app_cli
     client, app, c = await live(make_app_client, fake_ollama)
     c.vision._capture = lambda window, width: b"PNGBYTES"
     c.vision._should_look = lambda: False  # the background loop must not take the look first: this test asks for one itself
-    await c.vision.configure("screen")
+    await c.vision.configure("screen", "GTA")  # one window: the whole screen is never captured
     fake_ollama.reply = "A car chase through a neon city at night."
     out = await client.post("/api/vision/look")
     assert out.status_code == 200 and out.json()["new_caption"] == "A car chase through a neon city at night." and out.json()["state"] == "seeing"

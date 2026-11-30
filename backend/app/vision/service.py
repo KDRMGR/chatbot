@@ -21,7 +21,7 @@ from typing import Any, Awaitable, Callable
 
 from ..ai.model_manager import AIUnavailable
 from ..knowledge.topic import clean_notes
-from .capture import CaptureError, capture_png
+from .capture import CaptureError, capture_png, capture_window_png, list_windows, window_pid
 from .obs import ObsError
 
 logger = logging.getLogger(__name__)
@@ -69,12 +69,19 @@ class VisionService:
         capture: Callable[[str, int], bytes] = capture_png, clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep, should_look: Callable[[], bool] | None = None,
         save: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        capture_window: Callable[[int, int, int], bytes] = capture_window_png,
+        lister: Callable[[], list[dict[str, Any]]] = list_windows, pid_of: Callable[[int], int] = window_pid,
     ) -> None:
         self._s, self._models, self._ctx, self._lex = settings, models, context, lexicon
         self._obs, self._capture, self._clock, self._sleep = obs, capture, clock, sleep
+        self._capture_window, self._lister, self._pid_of = capture_window, lister, pid_of
         self._should_look, self._save = should_look, save
         self.source = settings.vision_source if settings.vision_source in SOURCES else "off"
-        self.window = settings.vision_window
+        self.window = settings.vision_window  # a part of a window's title typed in .env (the panel picks by handle instead)
+        self.window_id = 0  # the window picked in the panel (its handle), the program that owns it, and what it was called when picked
+        self.window_pid = 0
+        self.window_title = ""
+        self.window_app = ""
         self.error: str | None = None
         self.caption: str | None = None
         self._caption_at: float | None = None
@@ -88,19 +95,41 @@ class VisionService:
         self._wake = asyncio.Event()
 
     # ------------------------------------------------------------------ settings changed from the panel
-    async def configure(self, source: str | None = None, window: str | None = None) -> None:
+    async def windows(self) -> list[dict[str, Any]]:
+        """The windows that can be picked (see capture.list_windows)."""
+        return await asyncio.to_thread(self._lister)
+
+    def _clear_pick(self) -> None:
+        self.window_id, self.window_pid, self.window_title, self.window_app = 0, 0, "", ""
+
+    async def configure(self, source: str | None = None, window: str | None = None, window_id: int | None = None) -> None:
+        """``window_id`` is a window handle from ``windows()`` (0 = forget the pick). Everything is checked before anything is changed."""
+        if source is not None and source not in SOURCES:
+            raise ValueError(f"vision source must be one of {', '.join(SOURCES)}")
+        chosen = None
+        if window_id:
+            chosen = next((w for w in await self.windows() if w.get("id") == window_id), None)
+            if chosen is None:
+                raise ValueError("that window is not open any more: look for your windows again")
         if source is not None:
-            if source not in SOURCES:
-                raise ValueError(f"vision source must be one of {', '.join(SOURCES)}")
             self.source = source
         if window is not None:
             self.window = " ".join(str(window).split())[:60]
+            if self.window:
+                self._clear_pick()  # a typed title replaces a picked window
+        if window_id == 0:
+            self._clear_pick()
+        if chosen is not None:
+            self.window_id, self.window_title, self.window_app = int(chosen["id"]), str(chosen.get("title") or "")[:80], str(chosen.get("app") or "")[:40]
+            self.window_pid = int(await asyncio.to_thread(self._pid_of, self.window_id) or 0)
+            self.window = ""
         self.error, self._failures, self._cannot_see_until = None, 0, 0.0
         if self.source == "off":
             self._forget()
         if self._save:
             try:
-                await self._save({"source": self.source, "window": self.window})
+                await self._save({"source": self.source, "window": self.window, "window_id": self.window_id, "window_pid": self.window_pid,
+                                  "window_title": self.window_title, "window_app": self.window_app})
             except Exception:  # noqa: BLE001 - bookkeeping must never break the bot
                 logger.exception("could not save the vision settings")
         self._wake.set()
@@ -109,6 +138,14 @@ class VisionService:
         if isinstance(saved, dict) and saved.get("source") in SOURCES:
             self.source = saved["source"]
             self.window = " ".join(str(saved.get("window") or "").split())[:60]
+            try:
+                self.window_id, self.window_pid = max(0, int(saved.get("window_id") or 0)), max(0, int(saved.get("window_pid") or 0))
+            except (TypeError, ValueError):  # a damaged saved value must not stop the bot from starting
+                self.window_id = self.window_pid = 0
+            self.window_title = str(saved.get("window_title") or "")[:80]
+            self.window_app = str(saved.get("window_app") or "")[:40]
+            if not self.window_id:
+                self._clear_pick()
 
     def _forget(self) -> None:
         self.caption, self._caption_at, self._previous, self._change_pending = None, None, None, False
@@ -132,7 +169,11 @@ class VisionService:
             if self._obs is None:
                 raise CaptureError("OBS is not set up")
             return await self._obs.screenshot(width)
-        return await asyncio.to_thread(self._capture, self.window, width)
+        if self.window_id:
+            return await asyncio.to_thread(self._capture_window, self.window_id, self.window_pid, width)
+        if self.window:
+            return await asyncio.to_thread(self._capture, self.window, width)
+        raise CaptureError("no window is chosen: pick the window to look at in the Eyes card (the whole screen is never captured)")
 
     async def look_once(self) -> str | None:
         """Take one picture and update the description. Returns the new description, or None (nothing new / skipped / failed)."""
@@ -215,6 +256,8 @@ class VisionService:
             state = "seeing"
         else:
             state = "waiting"
-        return {"source": self.source, "window": self.window, "state": state, "error": self.error,
+        return {"source": self.source, "window": self.window, "window_id": self.window_id, "window_title": self.window_title,
+                "window_app": self.window_app, "needs_window": self.source == "screen" and not (self.window_id or self.window),
+                "state": state, "error": self.error,
                 "caption": self.caption if self.is_fresh() else None, "age_s": age, "looks": self.looks, "changes": self.changes,
                 "interval_s": self._s.vision_interval_s, "options": list(SOURCES)}

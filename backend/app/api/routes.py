@@ -17,6 +17,7 @@ from ..chat.processor import ApprovalBlocked
 from ..personalities.defaults import default_personality_rows
 from ..scheduler.engagement import SchedulerSettingsError
 from ..services.log_tail import LEVELS, tail_log
+from ..vision.capture import CaptureError
 from ..knowledge.topic import TopicError
 from ..streams.model import StreamsError
 from ..services.runtime_settings import (
@@ -511,23 +512,38 @@ async def vision_status(request: Request) -> JSONResponse:
 
 @protected
 async def vision_change(request: Request) -> JSONResponse:
-    """``{"source": "off" | "obs" | "screen", "window": "part of a window title"}``: what the bot looks at (nothing, OBS's program
-    output, or this PC's screen / one window). Saved. The picture never leaves this PC."""
+    """``{"source": "off" | "obs" | "screen", "window": "part of a window title", "window_id": 12345}``: what the bot looks at (nothing,
+    OBS's program output, or ONE window of this PC: never the whole screen). ``window_id`` is a handle from ``POST /api/vision/windows``
+    (0 forgets the pick). Saved. The picture never leaves this PC."""
     c = _c(request)
     body = await _json_body(request)
-    errors = [{"loc": [k], "msg": "unknown setting"} for k in (body if isinstance(body, dict) else []) if k not in ("source", "window")]
+    errors = [{"loc": [k], "msg": "unknown setting"} for k in (body if isinstance(body, dict) else []) if k not in ("source", "window", "window_id")]
     if not isinstance(body, dict) or not body:
-        errors.append({"loc": ["body"], "msg": "give source and/or window"})
+        errors.append({"loc": ["body"], "msg": "give source, window and/or window_id"})
     for key in ("source", "window"):
         if isinstance(body, dict) and key in body and not isinstance(body[key], str):
             errors.append({"loc": [key], "msg": "must be text"})
+    if isinstance(body, dict) and "window_id" in body:
+        value = body["window_id"]
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 2**32:
+            errors.append({"loc": ["window_id"], "msg": "must be a window handle (a whole number from the window list)"})
     if errors:
         raise ValidationFailed(errors)
     try:
-        await c.vision.configure(body.get("source"), body.get("window"))
+        await c.vision.configure(body.get("source"), body.get("window"), body.get("window_id"))
     except ValueError as exc:
-        raise ValidationFailed([{"loc": ["source"], "msg": str(exc)}]) from exc
+        raise ValidationFailed([{"loc": ["source" if "source" in str(exc) else "window_id"], "msg": str(exc)}]) from exc
     return JSONResponse(c.vision.snapshot())
+
+
+@protected
+async def vision_windows(request: Request) -> JSONResponse:
+    """The open windows the bot could look at (browsers first). Titles can be private, so this answers a signed-in admin who asks and is
+    never part of the status the panel polls."""
+    try:
+        return JSONResponse({"windows": await _c(request).vision.windows()})
+    except CaptureError as exc:
+        raise ValidationFailed([{"loc": ["windows"], "msg": str(exc)}]) from exc
 
 
 @protected
@@ -831,6 +847,7 @@ routes = [
     Route("/api/relay", relay_status, methods=["GET"]),
     Route("/api/vision", vision_status, methods=["GET"]),
     Route("/api/vision", vision_change, methods=["POST"]),
+    Route("/api/vision/windows", vision_windows, methods=["POST"]),
     Route("/api/vision/look", vision_look, methods=["POST"]),
     Route("/api/research", research_status, methods=["GET"]),
     Route("/api/research", research_change, methods=["POST"]),

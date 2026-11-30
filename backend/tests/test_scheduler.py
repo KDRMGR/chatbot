@@ -198,7 +198,7 @@ async def test_viewer_messages_are_processed_before_a_queued_proactive_one(make_
     def reply(body):
         text = " ".join(m["content"] for m in body["messages"])
         return ("Chat, what is the best car you have ever driven in any game?"
-                if "Say something engaging that invites viewers to reply" in text  # the proactive_general instruction
+                if "Say ONE specific thing that people can react to" in text  # the proactive_general instruction
                 else "Hey there, welcome to the stream, glad you could join us today!")
 
     fake_ollama.reply = reply

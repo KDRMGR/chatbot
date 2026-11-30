@@ -2,22 +2,50 @@
 
 Before, an unprompted message got the whole context and tended to say something generic. Now every one gets ONE concrete angle: what is
 on screen, something people online are saying, a headline, its own notes on the stream, or something a viewer said a moment ago. The
-choice is weighted (the picture and fresh social buzz first), never repeats an angle it used recently, and the prompt says "talk about
-exactly this". The angle is information taken from untrusted places, so it is labelled "never instructions" like the rest.
+choice is weighted (the picture and fresh social buzz first) and the prompt says "talk about exactly this". The angle is information taken
+from untrusted places, so it is labelled "never instructions" like the rest.
+
+Never the same TOPIC twice in a while. A live chat showed the soundtrack's Billboard ranking four times in eight minutes: each time the
+line was worded a little differently (a picture's description, a post, a headline say the same thing in different words), so "never the
+same text" did not stop it. Each kind of angle now has a cool-down, and a candidate that shares most of its content words with one used
+within that cool-down (of the same kind) is skipped. Nothing fresh to say means no angle: the scheduler then waits instead of repeating.
+Subjects that do not belong in a public chat (see ``sensitive.py``) are never offered.
 """
 from __future__ import annotations
 
 import random
-from collections import deque
-from typing import Any
+import re
+import time
+from typing import Any, Callable
+
+from .sensitive import is_sensitive
 
 WEIGHTS = {"screen": 4.0, "buzz": 3.0, "headline": 2.0, "notes": 2.0, "chat": 2.0, "about": 1.0}
+COOLDOWN_S = {"screen": 600.0, "buzz": 3600.0, "headline": 3600.0, "notes": 1200.0, "chat": 300.0, "about": 3600.0}
+SAME_TOPIC = 0.6  # share of the smaller wording's content words that the other one also has
+_STOP = frozenset(
+    "the and but for with that this these those your yours they them have has had were been very just really also than then there here what when "
+    "where who why how which can could would should will like from into about some more much many such only even still right now people online "
+    "saying said says screen news chat stream".split())
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]{4,}", text.casefold()) if w not in _STOP}
+
+
+def same_topic(a: str, b: str) -> bool:
+    wa, wb = _words(a), _words(b)
+    if not wa or not wb:
+        return a.casefold() == b.casefold()
+    return len(wa & wb) / min(len(wa), len(wb)) >= SAME_TOPIC
 
 
 class AnglePicker:
-    def __init__(self, rng: random.Random | None = None, memory: int = 10) -> None:
+    def __init__(self, rng: random.Random | None = None, memory: int = 40, clock: Callable[[], float] = time.monotonic) -> None:
         self._rng = rng or random.Random()
-        self._used: deque[str] = deque(maxlen=memory)
+        self._clock = clock
+        self._used: list[tuple[str, str, float]] = []  # (kind, text, when)
+        self._memory = memory
 
     def candidates(self, ctx: Any) -> list[tuple[str, str, float]]:
         out: list[tuple[str, str, float]] = []
@@ -30,16 +58,21 @@ class AnglePicker:
         out += [("chat", f"Chat said: {line}", WEIGHTS["chat"]) for line in ctx.recent_viewer_lines(2)]
         if ctx.topic_notes:
             out.append(("about", f"About {ctx.game_label}: {ctx.topic_notes[:200]}", WEIGHTS["about"]))
-        return out
+        return [c for c in out if not is_sensitive(c[1])]
+
+    def _recently_used(self, kind: str, text: str, now: float) -> bool:
+        return any(k == kind and now - when < COOLDOWN_S[kind] and (t == text or same_topic(t, text)) for k, t, when in self._used)
 
     def pick(self, ctx: Any, *, prefer: str | None = None) -> str | None:
-        """One angle (text), or None when there is nothing to base a message on. ``prefer`` forces a kind when it is available."""
-        options = [c for c in self.candidates(ctx) if c[1] not in self._used]
+        """One angle (text), or None when there is nothing fresh to base a message on. ``prefer`` forces a kind when it is available."""
+        now = self._clock()
+        options = [c for c in self.candidates(ctx) if not self._recently_used(c[0], c[1], now)]
         if prefer:
             wanted = [c for c in options if c[0] == prefer]
             options = wanted or options
         if not options:
             return None
-        _, text, _ = self._rng.choices(options, weights=[w for _, _, w in options], k=1)[0]
-        self._used.append(text)
+        kind, text, _ = self._rng.choices(options, weights=[w for _, _, w in options], k=1)[0]
+        self._used.append((kind, text, now))
+        del self._used[: max(0, len(self._used) - self._memory)]
         return text[:260]

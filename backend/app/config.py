@@ -98,6 +98,7 @@ class Settings:
     relay_voice_enabled: bool = True  # hold-to-speak: what the streamer says becomes a message from them that the bot answers in chat
     # --- background knowledge about the game / show (Wikipedia; only the game name is sent, no key, no AI cost) ---
     topic_lookup_enabled: bool = True
+    topic_follow_category: bool = True  # Kick: when the streamer changes the stream's game/category, the topic follows it (a stale topic kept the bot talking about the old game)
     topic_search_hint: str = ""  # extra search words, e.g. "Hindi TV show" (the lookup uses these INSTEAD of the game name when set)
     topic_wiki_lang: str = "en"
     topic_contact: str = ""  # Wikipedia's robot policy wants automated programs to name a contact (a website or an email) in the
@@ -117,7 +118,7 @@ class Settings:
     # --- eyes: a one-sentence description of what the stream shows, from a picture taken every vision_interval_s (see vision/service.py) ---
     vision_source: str = "off"  # off | obs (what viewers see, via OBS's WebSocket server) | screen (this PC's screen, or one window)
     vision_interval_s: float = 30.0
-    vision_window: str = ""  # screen only: part of a window's title; empty = the whole primary screen (which shows everything you have open)
+    vision_window: str = ""  # screen only: part of a window's title. Normally you pick the window in the panel; the whole screen is never captured
     vision_max_width: int = 960  # the picture is shrunk to about this width before it is looked at (it never leaves this PC)
     vision_num_predict: int = 80
     obs_host: str = "127.0.0.1"
@@ -172,9 +173,9 @@ class Settings:
     reply_language: str = "english"
     conversation_sticky_s: float = 120.0  # a viewer who is talking with the bot keeps getting answers from the same personality
     conversation_personality: str = "ChatBuddy"  # the one that talks with the streamer (their voice and typed messages)
-    reply_target_min_words: int = 10  # what the prompt asks the model for (spec: 10-35 words)
+    reply_target_min_words: int = 6  # what the prompt asks the model for: a viewer types a few words, not a paragraph (live chat showed 20-35 word replies)
     reply_min_words: int = 3  # the guard only rejects replies shorter than this
-    reply_max_words: int = 35
+    reply_max_words: int = 26
     similarity_threshold: float = 0.85
     recent_reply_memory: int = 20
     response_cache_ttl_s: float = 600.0

@@ -40,7 +40,8 @@ COMMANDS: dict[str, tuple[str, frozenset[str]]] = {
                         frozenset({"auto_select", "failover_after_s", "poll_interval_s", "youtube_channel_probe_s"})),
     "set_topic": ("/api/topic", frozenset({"game", "hint", "notes", "lookup", "news", "target_id"})),
     "set_language": ("/api/language", frozenset({"language"})),
-    "set_vision": ("/api/vision", frozenset({"source", "window"})),
+    "set_vision": ("/api/vision", frozenset({"source", "window", "window_id"})),
+    "list_windows": ("/api/vision/windows", frozenset()),  # the open windows to pick from; the answer is stored in the command's result (admin/bot only)
     "look_now": ("/api/vision/look", frozenset()),
     "set_research": ("/api/research", frozenset({"enabled"})),
     "set_learning": ("/api/learning", frozenset({"enabled"})),
@@ -55,6 +56,7 @@ ROLE_KINDS: dict[str, frozenset[str]] = {
     "streamer": frozenset({"say"}),  # the hold-to-speak role: it can talk, nothing else
 }
 _ID_RE = {"approve": r"\d{1,9}", "reject": r"\d{1,9}", "update_stream": r"[a-z0-9-]{3,40}", "remove_stream": r"[a-z0-9-]{3,40}"}
+RESULT_MAX_CHARS = {"list_windows": 8000}  # how much of the local API's answer is stored in a command's result (default 1500)
 SAY_MAX_CHARS = 500
 STATUS_MAX_BYTES = 120_000
 PRUNE_EVERY_S = 600.0
@@ -163,7 +165,7 @@ class RelayService:
             answer = None
         if 200 <= resp.status_code < 300:
             result: dict[str, Any] = {"ok": True}
-            if answer is not None and len(json.dumps(answer)) <= 1500:
+            if answer is not None and len(json.dumps(answer)) <= RESULT_MAX_CHARS.get(kind, 1500):
                 result["response"] = answer
             return "done", result
         detail = answer.get("detail") if isinstance(answer, dict) else None

@@ -352,6 +352,7 @@ class FakeKick(FakeYouTube):
         self.live: bool | None = True
         self.default = "defaultchan"
         self.channels: dict[str, bool] = {"defaultchan": True}
+        self.categories: dict[str, str] = {}  # the game each channel has on Kick
         self.lookup_error: Exception | None = None
         self.lookups: list[list[str]] = []
         self.retargets: list[str | None] = []  # kept apart from ``calls`` (start/stop)
@@ -366,7 +367,7 @@ class FakeKick(FakeYouTube):
         self.lookups.append(list(slugs))
         if self.lookup_error:
             raise self.lookup_error
-        return {s: {"is_live": self.channels[s], "title": f"{s} live"} for s in slugs if s in self.channels}
+        return {s: {"is_live": self.channels[s], "title": f"{s} live", "category": self.categories.get(s, "")} for s in slugs if s in self.channels}
 
     async def retarget(self, slug):
         self.retargets.append(slug)

@@ -120,7 +120,9 @@ class RuleEngine:
         return self._s.reply_language != "english"
 
     def _safe_name(self, username: str) -> str:
-        """Usernames are viewer-controlled; never echo one that is a link or trips the abuse/profanity lists."""
+        """Usernames are viewer-controlled; never echo one that is a link or trips the abuse/profanity lists. The "(voice)" label that marks a
+        spoken line is not part of the name ("Good question, StealthModeGG (voice)!" was posted in a live chat)."""
+        username = username.removesuffix(" (voice)")
         if URL_RE.search(username) or self._lex.matches_abuse(username) or self._lex.matches_banned(username):
             return "friend"
         return username

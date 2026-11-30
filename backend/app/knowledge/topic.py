@@ -59,6 +59,22 @@ class TopicError(Exception):
         self.invalid_input = invalid_input
 
 
+_ROMAN = {"i": "1", "ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6", "vii": "7", "viii": "8", "ix": "9", "x": "10"}
+
+
+def _game_tokens(text: str) -> set[str]:
+    return {_ROMAN.get(w, w) for w in re.findall(r"[a-z0-9]+", str(text).casefold()) if w not in ("the", "of", "a", "an")}
+
+
+def same_game(a: str, b: str) -> bool:
+    """Do two names point at the same game? "GTA VI", "GTA 6" and "Grand Theft Auto VI (GTA)" do; "pop'n music Lively" and "GTA VI" do not.
+    One name's words all appearing in the other's counts (a short name inside the long one); so do two that share half their words."""
+    ta, tb = _game_tokens(a), _game_tokens(b)
+    if not ta or not tb:
+        return False
+    return ta <= tb or tb <= ta or len(ta & tb) / len(ta | tb) >= 0.5
+
+
 def clean_line(text: str, limit: int) -> str:
     """For short typed values (game name, search words): one line, no markup, no control characters."""
     return " ".join(_TAG_RE.sub(" ", _CTRL_RE.sub(" ", str(text))).split())[:limit].strip()
@@ -125,6 +141,7 @@ class TopicBriefing:
         self.focus_id: str | None = None  # the stream whose topic is in use (None until the bot is in one)
         self.focus_label = ""
         self.streams: dict[str, dict[str, Any]] = {}  # every OTHER stream's saved topic: {"game", "hint", "briefing"}
+        self.categories: dict[str, str] = {}  # the game each stream has on Kick right now (not saved: it is asked again every minute)
         self._last_lookup_at = float("-inf")
         self._lock = asyncio.Lock()
         self._wake = asyncio.Event()
@@ -525,6 +542,23 @@ class TopicBriefing:
             self._apply()
         await self._persist()
 
+    async def category_seen(self, target_id: str, category: str, previous: str | None) -> bool:
+        """Kick says this stream's game/category is ``category`` (``previous``: what it was when last looked at, None the first time).
+        The topic follows a CHANGE, so a stream that moves from one game to another is not talked about as the old one; the first time
+        a category is seen it is only shown in the panel next to the topic, because the topic may have been set by hand for a reason
+        (an empty topic is filled in at once). Returns True when the topic was switched. Off with ``STEALTHBOT_TOPIC_FOLLOW_CATEGORY=false``."""
+        category = clean_line(category, GAME_MAX_CHARS)
+        if not category:
+            return False
+        self.categories[target_id] = category
+        if target_id != self.focus_id or not getattr(self._s, "topic_follow_category", True):
+            return False
+        if self._s.current_game and (previous is None or same_game(previous, category)):
+            return False
+        await self.set_game(category, hint="")  # the old search words belong to the old game
+        self._wake.set()  # look the new game up soon
+        return True
+
     async def set_manual_notes(self, notes: str) -> dict[str, Any]:
         text = clean_notes(notes, self._s.topic_notes_max_chars)
         old = self.current
@@ -554,6 +588,10 @@ class TopicBriefing:
             "headlines": list(b.headlines) if b else [], "news_age_s": news_age, "news_error": self.news_error,
             "news_source": b.news_source if b else "", "sources": self.sources(),
             "is_set": bool(self._s.current_game),
+            "category": self.categories.get(self.focus_id or "", ""),
+            "category_differs": bool(self.categories.get(self.focus_id or "")) and not (
+                same_game(self.categories[self.focus_id or ""], self._s.current_game)
+                or same_game(self.categories[self.focus_id or ""], self._s.topic_search_hint)),
             "stream": {"id": self.focus_id, "label": self.focus_label} if self.focus_id else None,
             # what the other streams are about, so the panel can show it next to each stream
             "streams": {k: str(v.get("game") or "") for k, v in self.streams.items() if k != self.focus_id},

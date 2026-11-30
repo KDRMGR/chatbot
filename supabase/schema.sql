@@ -71,7 +71,7 @@ alter table public.bot_commands add constraint bot_commands_kind_check check (ki
   'pause', 'resume', 'set_approval', 'set_ai', 'set_proactive', 'approve', 'reject',
   'select_stream', 'add_stream', 'update_stream', 'remove_stream', 'stream_settings', 'set_topic', 'say',
   'set_language', 'set_vision', 'look_now', 'set_research', 'set_learning', 'rate_reply', 'forget', 'refresh_social',
-  'restart_bot', 'shutdown_bot', 'start_bot'));
+  'restart_bot', 'shutdown_bot', 'start_bot', 'list_windows'));
 create index if not exists bot_commands_pending on public.bot_commands (id) where status = 'pending';
 alter table public.bot_commands enable row level security;
 

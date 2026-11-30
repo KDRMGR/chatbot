@@ -175,7 +175,7 @@ const KIND_LABELS = {
   set_language: "Changing the language", set_vision: "Saving the eyes setting", look_now: "Taking a look at the stream", set_research: "Saving",
   set_learning: "Saving", rate_reply: "Saving your thumb", forget: "Forgetting", refresh_social: "Looking at what people online are saying",
   say: "GUY is answering what you said", restart_bot: "Restarting GUY", shutdown_bot: "Shutting GUY down",
-  start_bot: "Starting GUY on the PC (up to a minute)",
+  start_bot: "Starting GUY on the PC (up to a minute)", list_windows: "Looking for your open windows",
 };
 const SLOW_KINDS = new Set(["set_topic", "select_stream", "look_now", "add_stream", "refresh_social", "say", "set_vision", "set_language"]);
 const pending = new Map();
@@ -508,6 +508,13 @@ function renderTopic(st) {
   else if (!t.is_set) state.textContent = "This stream has no topic yet. Type what it is about below: the bot will not guess.";
   else state.textContent = t.error ? `Lookup problem: ${t.error}` : "";
   state.className = `hint${t.error && here ? " error" : ""}`;
+  // Kick knows which game the streamer put on the stream: say so when the topic is about something else (the bot then talks about the wrong game).
+  const differs = here && !!t.category && !!t.category_differs;
+  $("topic-category").hidden = !differs;
+  if (differs) {
+    $("topic-category-text").textContent = `Kick says this stream is in "${t.category}", but the topic is ${t.game ? `"${t.game}"` : "not set"}. The bot talks about the topic.`;
+    $("btn-use-category").dataset.game = t.category;
+  }
   if (!here) return;
   const age = (seconds) => (seconds === null || seconds === undefined ? "not yet" : `${ago(seconds)} ago`);
   const chips = [];
@@ -649,10 +656,13 @@ function renderEyes(st) {
   if (!v) return;
   const sel = $("sel-vision");
   if (document.activeElement !== sel) sel.value = v.source;
-  const win = $("vision-window");
-  if (!dirty.has("vision-window") && document.activeElement !== win) win.value = v.window || "";
   $("field-vision-window").hidden = v.source !== "screen";
-  $("btn-look").disabled = v.source === "off";
+  const picked = $("vision-picked");
+  if (v.window_id) { picked.textContent = `Looking at: ${v.window_title || "the window you picked"}${v.window_app ? ` (${v.window_app})` : ""}`; picked.className = "hint ok"; }
+  else if (v.window) { picked.textContent = `Looking at the window whose title contains "${v.window}" (set on the PC).`; picked.className = "hint ok"; }
+  else { picked.textContent = "No window is picked, so GUY sees nothing yet. Click Find my windows, then click the Chrome window with your stream."; picked.className = "hint error"; }
+  renderWindowChoices(v);
+  $("btn-look").disabled = v.source === "off" || (v.source === "screen" && !v.window_id && !v.window);
   const state = $("eyes-state");
   state.textContent = v.state === "seeing" ? "seeing" : v.state === "error" ? "problem" : v.state === "waiting" ? "waiting for the first look" : "eyes closed";
   state.className = `tag ${v.state === "seeing" ? "live" : v.state === "error" ? "offline" : ""}`;
@@ -663,8 +673,47 @@ function renderEyes(st) {
   help.textContent = v.source === "obs"
     ? "In OBS: Tools > WebSocket Server Settings > Enable (port 4455). If you set a password there, store it once with scripts\\obs_login.py."
     : v.source === "screen"
-      ? "Careful: the whole screen shows everything open on this PC (messages, tabs, passwords). Type a window name above to capture only that window, or use OBS."
+      ? "Only the window you picked is captured: the rest of this PC is never in the picture. Chrome shows the tab that is in front, so keep the live tab in front. If the live is hidden behind other windows that is fine; if the window is minimized it cannot be seen."
       : "";
+}
+
+/* The window picker: the bot lists its PC's open windows only when asked, and the list is kept here (not in the status that is polled). */
+let windowChoices = null;   // [{id, title, app, browser}] from the last "Find my windows"
+
+function renderWindowChoices(v) {
+  const box = $("vision-windows");
+  const showAll = $("chk-all-windows").checked;
+  const list = (windowChoices || []).filter((w) => showAll || w.browser);
+  const sig = { list, picked: v ? v.window_id : 0, showAll, none: windowChoices === null };
+  if (!changed("windows", sig)) return;
+  if (windowChoices === null) { box.replaceChildren(); return; }
+  if (!list.length) {
+    box.replaceChildren(el("p", { class: "hint", text: showAll ? "No open windows found." : "No browser window found. Open the live in Chrome, then Find my windows again (or tick \"show every window\")." }));
+    return;
+  }
+  box.replaceChildren(...list.map((w) => {
+    const current = v && v.window_id === w.id;
+    const button = el("button", { type: "button", class: current ? "" : "quiet", "aria-pressed": String(current), text: current ? "Looking at this" : "Look at this window" });
+    button.addEventListener("click", () => pickWindow(w));
+    return el("div", { class: `item${current ? " active" : ""}` }, [el("div", { class: "meta", text: w.app || "window" }), el("div", { text: w.title }), el("div", { class: "actions" }, [button])]);
+  }));
+}
+
+async function findWindows() {
+  sayAndHold("eyes-msg", "Looking for your open windows...", "", 15000);
+  const entry = await send("list_windows");
+  const found = entry.ok && entry.result && entry.result.response && Array.isArray(entry.result.response.windows) ? entry.result.response.windows : null;
+  if (!found) { sayAndHold("eyes-msg", entry.ok ? "The bot gave no list." : entry.text, "error"); return; }
+  windowChoices = found.filter((w) => w && Number.isInteger(w.id) && typeof w.title === "string").slice(0, 40);
+  const st = latest && latest.data;
+  delete shown.windows;   // rebuild the list even if it looks the same
+  renderWindowChoices(st && st.vision);
+  sayAndHold("eyes-msg", `${windowChoices.length} open windows found.`, "ok");
+}
+
+async function pickWindow(w) {
+  const entry = await send("set_vision", { source: "screen", window_id: w.id });
+  sayAndHold("eyes-msg", entry.ok ? `Now looking at: ${w.title}` : entry.text, entry.ok ? "ok" : "error");
 }
 
 /* What it learned, and the thumbs. */
@@ -814,12 +863,8 @@ function wire() {
     const entry = await send("set_vision", { source: $("sel-vision").value });
     sayAndHold("eyes-msg", entry.ok ? "Saved." : entry.text, entry.ok ? "ok" : "error");
   });
-  on("vision-window", "input", () => dirty.add("vision-window"));
-  on("vision-window", "change", async () => {
-    const entry = await send("set_vision", { window: $("vision-window").value });
-    dirty.delete("vision-window");
-    sayAndHold("eyes-msg", entry.ok ? "Saved." : entry.text, entry.ok ? "ok" : "error");
-  });
+  on("btn-find-windows", "click", findWindows);
+  on("chk-all-windows", "change", () => { const st = latest && latest.data; renderWindowChoices(st && st.vision); });
   on("btn-look", "click", async () => {
     sayAndHold("eyes-msg", "Looking...", "", 20000);
     const entry = await send("look_now");
@@ -865,6 +910,14 @@ function wire() {
     for (const key of ["topic-game", "topic-hint", "topic-notes"]) dirty.delete(key);
     delete $("topic-msg").dataset.busy;
     sayAndHold("topic-msg", entry.ok ? (here ? "Saved and looked up." : "Saved. It is looked up when the bot moves to that stream.") : entry.text, entry.ok ? "ok" : "error");
+  });
+  on("btn-use-category", "click", async () => {
+    const game = $("btn-use-category").dataset.game || "";
+    if (!game) return;
+    $("topic-msg").dataset.busy = "1"; sayAndHold("topic-msg", "Switching the topic and looking it up on the internet...", "", 60000);
+    const entry = await send("set_topic", { game, hint: "", lookup: true });
+    delete $("topic-msg").dataset.busy;
+    sayAndHold("topic-msg", entry.ok ? `The topic is now "${game}".` : entry.text, entry.ok ? "ok" : "error");
   });
   on("btn-news", "click", async () => {
     $("topic-msg").dataset.busy = "1"; sayAndHold("topic-msg", "Looking for the latest headlines...", "", 60000);

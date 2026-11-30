@@ -60,6 +60,10 @@
         <label class="inline"><span>Topic for</span>
           <select id="sel-topic-stream"></select></label>
         <p class="hint" id="topic-state"></p>
+        <div class="notice" id="topic-category" hidden>
+          <span id="topic-category-text"></span>
+          <button type="button" id="btn-use-category">Use it as the topic</button>
+        </div>
         <form id="form-topic">
           <div class="two">
             <label class="field"><span>Game or show</span><input type="text" id="topic-game" maxlength="60" autocomplete="off" placeholder="for example BB20"></label>
@@ -92,10 +96,17 @@
             <select id="sel-vision">
               <option value="off">Nothing (eyes closed)</option>
               <option value="obs">OBS: exactly what viewers see (recommended)</option>
-              <option value="screen">This PC's screen</option>
+              <option value="screen">One window of this PC (you pick it below)</option>
             </select></label>
-          <label class="field" id="field-vision-window"><span>Only this window (part of its title; empty = the whole screen)</span>
-            <input type="text" id="vision-window" maxlength="60" autocomplete="off" placeholder="for example the name of your game"></label>
+        </div>
+        <div class="field" id="field-vision-window" hidden>
+          <span>The window it looks at. Only that one window is captured, never the rest of this PC. Put the live in its own Chrome window and leave it open (not minimized).</span>
+          <div class="row">
+            <button type="button" id="btn-find-windows">Find my windows</button>
+            <label class="inline check"><input type="checkbox" id="chk-all-windows"> <span>show every window, not only browsers</span></label>
+          </div>
+          <p class="hint" id="vision-picked"></p>
+          <div id="vision-windows" class="choices"></div>
         </div>
         <div class="row">
           <button type="button" id="btn-look">Look now</button>

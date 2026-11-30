@@ -298,7 +298,18 @@ def create_app(
                 social.clear()  # what people said about the previous stream does not apply here
             social.wake()
 
+        async def on_category(target_id: str, category: str, previous: str | None) -> None:
+            """Kick says the streamer put another game on the stream the bot is in: the topic follows, and what GUY said about the old
+            game (and what people online said about it) is not carried into the new one."""
+            if await topic.category_seen(target_id, category, previous):
+                context.forget_bot_lines()
+                generator.forget_recent()
+                social.clear()
+                social.wake()
+                logger.info("The stream's game on Kick is now '%s': the topic follows it", category)
+
         director.on_focus = on_focus
+        director.on_category = on_category
         app.state.container = Container(
             settings=cfg, engine=engine, repo=repo, ollama=ollama, model_manager=model_manager,
             generator=generator, processor=processor, session_manager=session_manager, metrics=metrics,

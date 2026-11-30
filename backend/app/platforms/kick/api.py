@@ -178,8 +178,10 @@ class KickApi:
     @staticmethod
     def _channel_row(ch: dict[str, Any]) -> dict[str, Any]:
         stream = ch.get("stream") if isinstance(ch.get("stream"), dict) else {}
+        category = ch.get("category") if isinstance(ch.get("category"), dict) else {}  # the game or category the streamer chose on Kick
         return {"broadcaster_user_id": ch.get("broadcaster_user_id"), "slug": str(ch.get("slug") or ""),
                 "is_live": bool(stream.get("is_live")), "title": str(ch.get("stream_title") or "")[:120],
+                "category": " ".join(str(category.get("name") or "").split())[:60],
                 "viewers": stream.get("viewer_count") if isinstance(stream.get("viewer_count"), int) else None}
 
     async def channels_by_slug(self, slugs: list[str], *, app: bool = False) -> dict[str, dict[str, Any]]:

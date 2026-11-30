@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 LogEvent = Callable[[str, str], Awaitable[None]]
 SaveConfig = Callable[[dict[str, Any]], Awaitable[None]]
 FocusChanged = Callable[[str, str, bool], Awaitable[None]]  # (target id, its label, is this the first focus since start)
+CategorySeen = Callable[[str, str, "str | None"], Awaitable[None]]  # (target id, its category on the platform, the one seen before or None)
 _DEFAULT_YT = ("default",)
 _DEFAULT_KICK = ("running", None)
 
@@ -60,6 +61,8 @@ class StreamDirector:
         self._kick_live: dict[str, Live] = {}  # this tick's answer of Kick's channel lookup, by channel name
         self._focus: str | None = None
         self.on_focus: FocusChanged | None = None  # set by main: the stream the bot is in changed
+        self.on_category: CategorySeen | None = None  # set by main: the game the streamer chose on Kick, when first seen and when it changes
+        self._category_seen: dict[str, str] = {}
         self._last_search: dict[str, float] = {}
         self._last_logged: dict[str, str | None] = {}
         self._lock = asyncio.Lock()
@@ -143,6 +146,7 @@ class StreamDirector:
             self._current = {p: d.target_id for p, d in decisions.items()}
             await self._log_changes(decisions)
             await self._update_focus()
+            await self._report_category()
 
     def live_for(self, platform: str) -> bool | None:
         """Is the stream the bot is in on this platform live? From the director's own checks (made every minute), so it is fresher than
@@ -175,6 +179,23 @@ class StreamDirector:
                 raise
             except Exception:  # noqa: BLE001 - a topic problem must never stop the stream decisions
                 logger.exception("could not switch the stream's topic")
+
+    async def _report_category(self) -> None:
+        """Tell main which game the streamer put on the stream the bot is in (Kick says; YouTube has no such thing)."""
+        focus = self._focus
+        state = self.states.get(focus) if focus else None
+        if self.on_category is None or focus is None or state is None or not state.live or not state.category:
+            return
+        previous = self._category_seen.get(focus)
+        if previous == state.category:
+            return
+        self._category_seen[focus] = state.category
+        try:
+            await self.on_category(focus, state.category, previous)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - a topic problem must never stop the stream decisions
+            logger.exception("could not follow the stream's category")
 
     # ------------------------------------------------------------------ probes
     def _guard(self, method: str) -> None:
@@ -225,7 +246,7 @@ class StreamDirector:
             return
         for slug in slugs:
             row = rows.get(slug)
-            self._kick_live[slug] = (Live(bool(row.get("is_live")), title=str(row.get("title") or "")) if row
+            self._kick_live[slug] = (Live(bool(row.get("is_live")), title=str(row.get("title") or ""), category=str(row.get("category") or "")) if row
                                      else Live(None, error="there is no such channel on Kick"))
 
     def _probe_kick(self, t: StreamTarget) -> Live:
@@ -486,7 +507,7 @@ class StreamDirector:
                 live = None if (st.checked_at is None or st.error is not None) else False
             targets.append({
                 **t.to_dict(), "label": self.display_label(t), "live": live,
-                "title": st.title or None, "video_id": st.video_id, "error": st.error,
+                "title": st.title or None, "category": st.category or None, "video_id": st.video_id, "error": st.error,
                 "checked_s_ago": None if st.checked_at is None else round(now - st.checked_at),
                 "offline_s": None if st.live or st.offline_since is None else round(now - st.offline_since),
                 "selected": cfg.pinned == t.id, "active": t.id in active_ids,

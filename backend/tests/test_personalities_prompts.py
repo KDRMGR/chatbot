@@ -79,7 +79,7 @@ def test_system_prompt_contains_code_owned_safety_rules_and_the_personality(sett
     system = pm.build(profile=profile, category=Category.JOKE, username="a", message="lol",
                       context_text="c", game="GTA 6", avoid=[])[0]["content"]
     assert "automated chat assistant" in system and "untrusted" in system and "RoastBot" in system
-    assert "10-35 words" in system
+    assert f"{settings.reply_target_min_words}-{settings.reply_max_words} words" in system
 
 
 def test_a_message_from_the_streamer_is_never_answered_like_a_new_viewer(settings):

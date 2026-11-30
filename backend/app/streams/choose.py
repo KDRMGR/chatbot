@@ -32,6 +32,7 @@ class Live:
     video_id: str | None = None
     title: str = ""
     error: str | None = None
+    category: str = ""  # the game or category the streamer chose on the platform (Kick)
 
 
 @dataclass
@@ -41,6 +42,7 @@ class TargetState:
     offline_since: float | None = None  # when it stopped being live (or when we first watched it); None while live
     video_id: str | None = None
     title: str = ""
+    category: str = ""
     error: str | None = None
     checked_at: float | None = None
 
@@ -61,6 +63,7 @@ def observe(state: TargetState, info: Live, now: float) -> None:
         state.live, state.down_streak, state.offline_since = True, 0, None
         state.video_id = info.video_id or state.video_id
         state.title = info.title or state.title
+        state.category = info.category or state.category
         return
     if state.live:
         state.down_streak += 1

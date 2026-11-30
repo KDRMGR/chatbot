@@ -72,3 +72,9 @@ text that comes back is untrusted: links, markup and control characters are remo
 - **Searching the web for each viewer question** (live). It would send viewer text to a search service, open the bot to
   prompt-injection through web pages, and add latency during a stream. It can be added later with the same safeguards if you want it.
 - Searching in languages other than English (the news edition is `STEALTHBOT_TOPIC_NEWS_LANG`/`_REGION`, default en-IN).
+
+## The topic follows the game on Kick
+Kick tells the bot which game or category the streamer put on the stream (`category.name` in the official channels endpoint, asked every minute together with "is it live"). Why it matters: a live chat showed the stream as "pop'n music Lively" while the bot's topic was still "GTA VI" from days earlier, so it kept talking about GTA VI's characters and news over a music game.
+* **A change is followed**: when the category of the stream the bot is in changes while the bot watches it, the topic switches to it (the old search words are dropped, the note and headlines are looked up again, what the bot said about the old game and what people online said about it are forgotten). An empty topic is filled in at once.
+* **The first sighting is only shown**: the topic may have been set by hand for a reason (the category on Kick can be "Just Chatting" while you play a game). If the topic does not match, the admin page shows a yellow line under "What is the stream about?" with a button **Use it as the topic**. "GTA VI", "GTA 6" and "Grand Theft Auto VI (GTA)" count as the same game.
+* Off with `STEALTHBOT_TOPIC_FOLLOW_CATEGORY=false` (the yellow line still shows). YouTube has no such field, so it keeps working as before. Code: `streams/director.py` (`on_category`), `knowledge/topic.py` (`category_seen`, `same_game`), `main.py`.

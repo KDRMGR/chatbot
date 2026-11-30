@@ -12,6 +12,7 @@ from difflib import SequenceMatcher
 
 from .lexicon import URL_RE, Lexicon
 from .normalizer import compare_key, word_count
+from .sensitive import is_sensitive
 
 _THINK_BLOCK = re.compile(r"<think>.*?</think>", re.S | re.I)
 _MD_EMPHASIS = re.compile(r"(?<![\w*])[*_]{1,2}(?=\S)([^*_\n]{1,80}?)(?<=\S)[*_]{1,2}(?![\w*])")  # *word* / _word_ emphasis, not snake_case or 2*3
@@ -81,6 +82,87 @@ def _deshout(text: str) -> str:
     return _SHOUT.sub(lambda m: m.group(0).capitalize(), text)
 
 
+# ---------------------------------------------------------------------------- sounding like a viewer, not a presenter
+# A live chat of 190 replies showed the pattern: nearly every line began "Arre yaar, dekho!" or "Bhai,", said the streamer's full handle, ended
+# with "what do you think?" or "Let's discuss!", and praised in stock phrases. The prompt asks for something else; this makes sure it happens.
+FORMAL_PHRASES = (
+    "great question", "good question", "that's fantastic", "that's awesome to hear", "awesome to hear", "seriously amazing", "truly amazing",
+    "let's discuss", "let's hear your thoughts", "hear your thoughts", "tell us!", "tell me your thoughts", "let me know", "what are your thoughts",
+    "i'd love to hear", "absolutely brilliant", "absolutely insane", "absolutely mad", "it's fascinating", "how fascinating", "delighted", "thrilled",
+    "i hope you're", "feel free to",
+)
+_SENTENCES = re.compile(r"(?<=[.!?…])\s+")
+_FILLER_OPENERS = re.compile(
+    r"^(?:(?:arre|arey|oye|oh|ohh|wow|woah|whoa|haha|hehe|lol|bhai|bro|yaar|dekho|dekh|wah|waah|mast|haan|accha|achha|yo)\b[\s,!.:\-]*)+", re.I)
+_COMMON_FIRST_WORDS = frozenset("i the that this it you we what who how why did do is are a and but so there".split())
+_STOP = frozenset(
+    "the and but for with that this these those your yours they them have has had were been very just really also than then there here what when "
+    "where who why how which can could would should will like from into about some more much many such only even still their ours "
+    "kya hai hain mein bhai yaar arre dekho nahi toh yeh woh aur kuch sabse bhi hota hoti".split())
+_VOICE_SUFFIX = re.compile(r"\s*\((?:voice|said out loud)\)", re.I)
+
+
+def _norm_quotes(text: str) -> str:
+    return text.replace("’", "'").replace("‘", "'").casefold()
+
+
+def _starts_with_filler(text: str) -> bool:
+    return bool(_FILLER_OPENERS.match(text))
+
+
+def _strip_filler(text: str, min_words: int) -> str:
+    rest = _FILLER_OPENERS.sub("", text, count=1).lstrip(" ,!.:-")
+    return rest[:1].upper() + rest[1:] if word_count(rest) >= min_words else text
+
+
+def _first_word(text: str) -> str:
+    m = re.match(r"\W*([\w']+)", text)
+    return m.group(1).casefold() if m else ""
+
+
+def opening_words(texts: list[str], limit: int = 6) -> list[str]:
+    """The first words of these messages, newest first, without the common ones: what the bot has been starting its messages with."""
+    seen: list[str] = []
+    for text in reversed(texts):
+        word = _first_word(text)
+        if word and word not in _COMMON_FIRST_WORDS and word not in seen:
+            seen.append(word)
+    return seen[:limit]
+
+
+def _content_words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z]{4,}", text.casefold()) if w not in _STOP}
+
+
+def _drop_formal_sentences(text: str, min_words: int) -> str | None:
+    """Remove sentences made of stock phrases; None if too little is left to send."""
+    sentences = _SENTENCES.split(text)
+    kept = [s for s in sentences if not any(p in _norm_quotes(s) for p in FORMAL_PHRASES)]
+    if len(kept) == len(sentences):
+        return text
+    rest = " ".join(kept).strip()
+    return rest if word_count(rest) >= min_words else None
+
+
+def _drop_closing_question(text: str, min_words: int) -> str:
+    sentences = _SENTENCES.split(text)
+    if len(sentences) >= 2 and sentences[-1].rstrip().endswith("?"):
+        rest = " ".join(sentences[:-1]).strip()
+        if word_count(rest) >= min_words:
+            return rest
+    return text
+
+
+def _drop_name(text: str, name: str, min_words: int) -> str:
+    word = rf"(?<!\w){re.escape(name)}(?!\w)"
+    rest = re.sub(rf",\s*{word}\s*,", ",", text, flags=re.I)  # "Wow, Name, that was close" -> "Wow, that was close"
+    rest = re.sub(rf"(?:,\s*)?{word}(?:\s*,)?", "", rest, flags=re.I)
+    rest = re.sub(r"\s+([,!?.])", r"\1", rest)
+    rest = re.sub(r",\s*([!?.])", r"\1", rest)
+    rest = re.sub(r"\s{2,}", " ", rest).strip(" ,")
+    return rest[:1].upper() + rest[1:] if word_count(rest) >= min_words else text
+
+
 def truncate_words(text: str, max_words: int) -> str:
     words = text.split()
     if len(words) <= max_words:
@@ -145,8 +227,12 @@ def clean_reply(
     max_emoji: int = 2,
     allow_devanagari: bool = True,
     allow_hinglish: bool = True,
+    streamer: str = "",
+    strict_repeat: bool = False,
 ) -> GuardResult:
-    text = raw or ""
+    """``streamer``: the streamer's name, said at most once in four messages. ``strict_repeat``: for messages the bot starts itself, also refuse
+    one that opens like, or talks about the same things as, one of its last few messages (a reply to a viewer may reuse a word)."""
+    text = _VOICE_SUFFIX.sub("", raw or "")
     low = text.lower()
     if "<think>" in low and "</think>" not in low:
         return GuardResult(None, "think_unterminated")
@@ -173,9 +259,24 @@ def clean_reply(
         return GuardResult(None, "prompt_leak")
     if lexicon.matches_banned(text):
         return GuardResult(None, "banned_content")
+    if is_sensitive(text):
+        return GuardResult(None, "sensitive")
     if len(_EMOJI.findall(text)) > 6:
         return GuardResult(None, "emoji_flood")
     text = _deshout(_limit_emoji(text, max_emoji))  # tone: at most 2 emoji, no SHOUTING words
+
+    # Sounding like a viewer: stock phrases go, and the same opening / the same closing question / the streamer's handle are not repeated.
+    cleaned = _drop_formal_sentences(text, min_words)
+    if cleaned is None:
+        return GuardResult(None, "formal")
+    text = cleaned
+    last = recent[-4:]
+    if _starts_with_filler(text) and any(_starts_with_filler(p) for p in last[-2:]):
+        text = _strip_filler(text, min_words)
+    if text.rstrip().endswith("?") and len(last) >= 2 and all(p.rstrip().endswith("?") for p in last[-2:]):
+        text = _drop_closing_question(text, min_words)
+    if streamer and any(streamer.casefold() in p.casefold() for p in last[-3:]):
+        text = _drop_name(text, streamer, min_words)
 
     text = fit_to_limit(truncate_words(text, max_words), max_chars)
     if word_count(text) < min_words:
@@ -186,4 +287,14 @@ def clean_reply(
         prev_key = compare_key(previous)
         if prev_key == key or SequenceMatcher(None, key, prev_key).ratio() >= similarity_threshold:
             return GuardResult(None, "repeat")
+    if strict_repeat:
+        opener = _first_word(text)
+        if opener and opener not in _COMMON_FIRST_WORDS and any(_first_word(p) == opener for p in recent[-2:]):
+            return GuardResult(None, "repeat")  # the same first word as one of the last two messages
+        mine = _content_words(text)
+        if len(mine) >= 3:
+            for previous in recent[-8:]:
+                theirs = _content_words(previous)
+                if len(theirs) >= 3 and len(mine & theirs) / min(len(mine), len(theirs)) >= 0.6:
+                    return GuardResult(None, "repeat")  # about the same things as one of the last eight
     return GuardResult(text, None)

@@ -10,12 +10,19 @@ from ..chat.context import SessionContext
 from ..chat.lexicon import Lexicon
 from ..chat.models import Category
 from ..chat.normalizer import compare_key
-from ..chat.output_guard import RecentReplies, clean_reply
+from ..chat.output_guard import RecentReplies, clean_reply, opening_words
 from ..config import Settings
 from ..personalities.manager import PersonalityProfile
 from ..services.statistics import Metrics
 from .model_manager import AIUnavailable, ModelManager
-from .prompt_manager import PromptManager
+from .prompt_manager import PROACTIVE_CATEGORIES, PromptManager
+
+RETRY_HINTS = {
+    "language": "Write the message in English only, with no Hindi words.",
+    "repeat": "That was too close to something you already said. Write about something different, in different words, and start with a different word.",
+    "formal": "That sounded too formal. Write it the way a regular in the chat would type it: casual, short, no stock phrases.",
+    "sensitive": "Pick a different subject: nothing about sex, self-harm or real-world tragedies.",
+}
 
 logger = logging.getLogger(__name__)
 
@@ -59,13 +66,14 @@ class ResponseGenerator:
         self._recent.clear()
         self._cache.clear()
 
-    def _guard(self, text: str, platform: str, english_only: bool = False):  # noqa: ANN202
+    def _guard(self, text: str, platform: str, english_only: bool = False, strict: bool = False):  # noqa: ANN202
         return clean_reply(
             text, lexicon=self._lex, recent=self._recent.all(), max_words=self._s.reply_max_words,
             min_words=self._s.reply_min_words, max_chars=self._s.limits_for(platform).max_chars,
             similarity_threshold=self._s.similarity_threshold,
             allow_devanagari=self._s.reply_language in ("hindi", "auto"),  # English and Hinglish are written in English letters
             allow_hinglish=self._s.reply_language != "english" and not english_only,  # English means English
+            streamer=self._s.streamer_name, strict_repeat=strict,
         )
 
     async def generate(
@@ -86,11 +94,14 @@ class ResponseGenerator:
         retry_hint: str | None = None
         temperature: float | None = None
         last_reason = "unknown"
+        strict = category in PROACTIVE_CATEGORIES  # a message the bot starts itself must not sound like its last few
         for attempt in (1, 2):
+            recent = self._recent.last(6)
             messages = self._prompts.build(
                 profile=profile, category=category, username=username, message=message,
-                context_text=self._ctx.render(self._s.context_max_chars), game=self._ctx.game,
-                avoid=self._recent.last(3), is_new_viewer=is_new_viewer, retry_hint=retry_hint, is_streamer=is_streamer,
+                # with one angle chosen, the other background would only be mixed into it (the same few facts in every message)
+                context_text=self._ctx.render(self._s.context_max_chars, focused=bool(self._ctx.angle)), game=self._ctx.game,
+                avoid=recent, avoid_openers=opening_words(recent), is_new_viewer=is_new_viewer, retry_hint=retry_hint, is_streamer=is_streamer,
                 is_voice=is_voice, viewer_note=viewer_note, speech_lang=speech_lang, liked=list(self._ctx.liked), disliked=list(self._ctx.disliked), angle=self._ctx.angle or None,
             )
             try:
@@ -99,7 +110,7 @@ class ResponseGenerator:
                 self._metrics.inc("ai_unavailable")
                 raise GenerationFailed(f"ai_unavailable: {exc}") from exc
             self._metrics.observe_latency(ai.latency_ms)
-            checked = self._guard(ai.text, platform, english_only=is_voice and speech_lang.lower().startswith("en"))
+            checked = self._guard(ai.text, platform, english_only=is_voice and speech_lang.lower().startswith("en"), strict=strict)
             if checked.text:
                 if cache_key:
                     self._cache[cache_key] = (self._clock(), checked.text)
@@ -110,6 +121,5 @@ class ResponseGenerator:
             self._metrics.inc("guard_rejected")
             logger.info("Reply rejected by guard (%s) on attempt %d", last_reason, attempt)
             temperature = min(1.1, self._s.temperature + 0.2)
-            retry_hint = ("Write the message in English only, with no Hindi words." if last_reason == "language"
-                          else "Your previous attempt was not usable. Write a different, short, friendly message.")
+            retry_hint = RETRY_HINTS.get(last_reason, "Your previous attempt was not usable. Write a different, short, casual message.")
         raise GenerationFailed(f"guard:{last_reason}")
