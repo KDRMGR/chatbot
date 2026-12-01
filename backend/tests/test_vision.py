@@ -19,7 +19,7 @@ from app.config import Settings
 from app.vision.capture import CaptureError
 from app.vision.imaging import bgra_to_png, looks_blank, rgb_to_png
 from app.vision.obs import GUID, ObsClient, ObsError, auth_string, encode_frame, read_message
-from app.vision.service import CAPTION_PROMPT, VisionService, caption_prompt, clean_caption, similarity
+from app.vision.service import CAPTION_PROMPT, MAX_CAPTION_CHARS, VisionService, caption_prompt, clean_caption, similarity
 
 LEX = build_lexicon()
 
@@ -268,7 +268,7 @@ def test_a_link_in_a_description_is_removed_before_it_can_reach_the_prompt():
 
 def test_long_descriptions_are_cut_and_markup_is_removed():
     out = clean_caption("A scene <script>alert(1)</script> " + "of a very long fight " * 30, LEX)
-    assert out is not None and len(out) <= 231 and "<" not in out and ">" not in out
+    assert out is not None and len(out) <= MAX_CAPTION_CHARS + 1 and "<" not in out and ">" not in out
 
 
 def test_how_different_two_descriptions_are():

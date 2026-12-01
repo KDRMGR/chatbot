@@ -26,6 +26,7 @@ from ..ai.model_manager import AIUnavailable
 from ..knowledge.topic import clean_notes
 from . import player as player_mod
 from .capture import BlankPicture, CaptureError, capture_png, capture_window_png, list_windows, program_of, window_pid
+from ..chat.sensitive import is_sensitive
 from .obs import ObsError
 
 logger = logging.getLogger(__name__)
@@ -35,9 +36,9 @@ PLAYER_RETRY_S = 60.0  # a video window that could not be opened (or keeps closi
 PLAYER_WAIT_S = 12  # how long a new window is waited for
 PLAYER_BLANK = "the video is black right now: the stream may be showing a black scene, or the window is still loading"
 CAPTION_PROMPT = (
-    "This is a frame from a live stream{about}. Describe what is happening in ONE sentence of at most 30 words: what the player or the "
-    "people on screen are doing, where they are, and anything notable (vehicles, people, weapons, a mission marker, danger, or a graphic "
-    "that is the subject of the scene). If a person is visible in a small corner camera, that is the streamer: say in a few words how they "
+    "This is a frame from a live stream{about}. Describe what is happening in ONE sentence (two short ones at most) of at most 45 words: what "
+    "the player or the people on screen are doing, where they are, what has just changed, and the single most notable detail (vehicles, "
+    "people, weapons, a mission marker, danger, a score, an expression, or a graphic that is the subject of the scene). If a person is visible in a small corner camera, that is the streamer: say in a few words how they "
     "look (focused, laughing, bored). Describe only what you can actually see, whatever it is: a game, a show, a news segment or a person "
     "talking. You may name a short title or headline that is clearly the subject of the scene, but never read out usernames, handles, numbers, "
     "links or personal information. The picture may be a web page with a video player: describe ONLY what happens inside the video itself, "
@@ -54,7 +55,7 @@ def caption_prompt(topic: str = "") -> str:
     return CAPTION_PROMPT.format(about="")
 _LEAD = re.compile(r"^\s*(?:the|this)\s+(?:screenshot|image|picture|screen)\s+(?:shows|depicts|displays|is of|captures)\s*[:,]?\s*", re.I)
 _WORDS = re.compile(r"[a-z0-9]{3,}")
-MAX_CAPTION_CHARS = 230
+MAX_CAPTION_CHARS = 330
 MAX_BACKOFF_S = 300.0
 
 
@@ -87,6 +88,29 @@ def describes_the_page(text: str, player: bool = False) -> bool:
     return bool((PLAYER_PAGE_WORDS if player else PAGE_WORDS).search(text or ""))
 
 
+_TITLE = re.compile("[" + chr(0x201C) + chr(34) + "]([^" + chr(0x201C) + chr(0x201D) + chr(34) + chr(10) + "]{5,90})[" + chr(0x201D) + chr(34) + "]")
+_LETTERS = re.compile(r"[^\W\d_]{2,}")
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"[\W_]+", "", (text or "").casefold())
+
+
+def screen_titles(text: str, ignore: tuple[str, ...] = ()) -> list[str]:
+    """Titles or headlines a description quotes (\"Delimitation Bill 2026\"), worth looking up. Not the channel's own branding (the streamer's
+    or the bot's name, a platform's name), not a single word, nothing about subjects that stay out of the chat."""
+    skip = {_squash(n) for n in (*ignore, "kick", "youtube", "twitch") if n}
+    found: list[str] = []
+    for match in _TITLE.finditer(text or ""):
+        title = " ".join(match.group(1).split())
+        squashed = _squash(title)
+        if len(_LETTERS.findall(title)) < 2 or is_sensitive(title) or any(s in squashed for s in skip if len(s) >= 4):
+            continue
+        if title.casefold() not in (t.casefold() for t in found):
+            found.append(title)
+    return found
+
+
 def similarity(a: str, b: str) -> float:
     """Share of words two descriptions have in common (0 = nothing, 1 = same words)."""
     wa, wb = set(_WORDS.findall(a.casefold())), set(_WORDS.findall(b.casefold()))
@@ -99,6 +123,7 @@ class VisionService:
         capture: Callable[[str, int], bytes] = capture_png, clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep, should_look: Callable[[], bool] | None = None,
         save: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        facts: Callable[[str], Awaitable[str | None]] | None = None,
         capture_window: Callable[..., bytes] = capture_window_png,
         lister: Callable[[], list[dict[str, Any]]] = list_windows, pid_of: Callable[[int], int] = window_pid,
         channel: Callable[[], str | None] = lambda: None, launcher: Callable[[str, Path], Any] = player_mod.launch_player,
@@ -112,6 +137,8 @@ class VisionService:
         self._proc: Any = None  # the video window the bot opened (``player`` source)
         self._player_channel = ""
         self._launched_at = float("-inf")
+        self._facts = facts  # looks up what is known about a title the picture shows (knowledge/research.py)
+        self._facts_title = ""
         self._should_look, self._save = should_look, save
         self.source = settings.vision_source if settings.vision_source in SOURCES else "off"
         self.window = settings.vision_window  # a part of a window's title typed in .env (the panel picks by handle instead)
@@ -190,7 +217,8 @@ class VisionService:
 
     def _forget(self) -> None:
         self.caption, self._caption_at, self._previous, self._change_pending = None, None, None, False
-        self._ctx.screen_note, self._ctx.screen_previous = "", ""
+        self._ctx.screen_note, self._ctx.screen_previous, self._ctx.screen_facts, self._ctx.scene_log = "", "", "", []
+        self._facts_title = ""
 
     # ------------------------------------------------------------------ what the scheduler asks
     def has_change(self) -> bool:
@@ -321,12 +349,33 @@ class VisionService:
             self.history.append(caption)
         self._ctx.screen_note = caption
         self._ctx.screen_previous = self._previous or ""
+        self._ctx.scene_log = list(self.history)[:-2][-3:] if changed else self._ctx.scene_log  # older than 'a little earlier'
+        await self._attach_facts(caption)
         return caption
+
+    async def _attach_facts(self, caption: str) -> None:
+        """What is known about a title or headline the picture shows, so a message about it can be informed. Never blocks or breaks a look."""
+        titles = screen_titles(caption, (getattr(self._s, "streamer_name", ""), getattr(self._s, "bot_display_name", "")))
+        if not titles or self._facts is None:
+            self._ctx.screen_facts, self._facts_title = "", ""
+            return
+        title = titles[0]
+        if title.casefold() == self._facts_title:
+            return  # the same title as at the last look: nothing new to ask
+        self._facts_title = title.casefold()
+        try:
+            found = await asyncio.wait_for(self._facts(title), timeout=12.0)
+        except Exception as exc:  # noqa: BLE001 - a lookup problem must never cost a look
+            logger.info("No background for '%s': %s", title[:40], exc.__class__.__name__)
+            found = None
+        self._ctx.screen_facts = clean_notes(f"{title}: {found}", 320) if found else ""
 
     def _expire(self) -> None:
         """A description that is not renewed (the stream ended, the look keeps failing) must not describe the present."""
         if self.caption is not None and not self.is_fresh():
-            self._ctx.screen_note = self._ctx.screen_previous = ""
+            self._ctx.screen_note = self._ctx.screen_previous = self._ctx.screen_facts = ""
+            self._ctx.scene_log = []
+            self._facts_title = ""
             self._change_pending = False
 
     def _fail(self, message: str) -> None:

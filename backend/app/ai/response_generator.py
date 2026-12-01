@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import random
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -49,8 +50,9 @@ class ResponseGenerator:
     def __init__(
         self, settings: Settings, model_manager: ModelManager, prompts: PromptManager, lexicon: Lexicon,
         recent: RecentReplies, context: SessionContext, metrics: Metrics,
-        clock: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.monotonic, rng: random.Random | None = None,
     ) -> None:
+        self._rng = rng or random.Random()
         self._s = settings
         self._mm = model_manager
         self._prompts = prompts
@@ -66,9 +68,9 @@ class ResponseGenerator:
         self._recent.clear()
         self._cache.clear()
 
-    def _guard(self, text: str, platform: str, english_only: bool = False, strict: bool = False):  # noqa: ANN202
+    def _guard(self, text: str, platform: str, english_only: bool = False, strict: bool = False, depth: bool = False):  # noqa: ANN202
         return clean_reply(
-            text, lexicon=self._lex, recent=self._recent.all(), max_words=self._s.reply_max_words,
+            text, lexicon=self._lex, recent=self._recent.all(), max_words=self._s.take_max_words if depth else self._s.reply_max_words,
             min_words=self._s.reply_min_words, max_chars=self._s.limits_for(platform).max_chars,
             similarity_threshold=self._s.similarity_threshold,
             allow_devanagari=self._s.reply_language in ("hindi", "auto"),  # English and Hinglish are written in English letters
@@ -95,6 +97,10 @@ class ResponseGenerator:
         temperature: float | None = None
         last_reason = "unknown"
         strict = category in PROACTIVE_CATEGORIES  # a message the bot starts itself must not sound like its last few
+        # Now and then a message the bot starts itself is a real TAKE (two short sentences with a reason) instead of a quick reaction. Only when
+        # it has an angle to base it on, and only where a message may be long enough (Kick: 500 characters; YouTube's 200 would cut it).
+        depth = (strict and bool(self._ctx.angle) and self._s.limits_for(platform).max_chars >= 300
+                 and self._rng.random() < self._s.take_probability)
         for attempt in (1, 2):
             recent = self._recent.last(6)
             messages = self._prompts.build(
@@ -102,7 +108,7 @@ class ResponseGenerator:
                 # with one angle chosen, the other background would only be mixed into it (the same few facts in every message)
                 context_text=self._ctx.render(self._s.context_max_chars, focused=bool(self._ctx.angle), news=category is Category.QUESTION),
                 game=self._ctx.game,
-                avoid=recent, avoid_openers=opening_words(recent), is_new_viewer=is_new_viewer, retry_hint=retry_hint, is_streamer=is_streamer,
+                avoid=recent, avoid_openers=opening_words(recent), depth=depth, is_new_viewer=is_new_viewer, retry_hint=retry_hint, is_streamer=is_streamer,
                 is_voice=is_voice, viewer_note=viewer_note, speech_lang=speech_lang, liked=list(self._ctx.liked), disliked=list(self._ctx.disliked), angle=self._ctx.angle or None,
             )
             try:
@@ -111,7 +117,7 @@ class ResponseGenerator:
                 self._metrics.inc("ai_unavailable")
                 raise GenerationFailed(f"ai_unavailable: {exc}") from exc
             self._metrics.observe_latency(ai.latency_ms)
-            checked = self._guard(ai.text, platform, english_only=is_voice and speech_lang.lower().startswith("en"), strict=strict)
+            checked = self._guard(ai.text, platform, english_only=is_voice and speech_lang.lower().startswith("en"), strict=strict, depth=depth)
             if checked.text:
                 if cache_key:
                     self._cache[cache_key] = (self._clock(), checked.text)

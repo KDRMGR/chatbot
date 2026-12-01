@@ -21,6 +21,7 @@ from typing import Any, Callable
 from .sensitive import is_sensitive
 
 WEIGHTS = {"screen": 4.0, "buzz": 3.0, "headline": 2.0, "notes": 2.0, "chat": 2.0, "about": 1.0}
+SCREEN_ANGLE_CHARS = 520  # the picture, what came before it and what is known about its title need room; the other kinds stay at 260
 SCREEN_BOOST = 3.0  # the picture counts three times as much while the eyes are working ...
 TOPIC_SCALE_WHEN_SEEING = 0.25  # ... and anything that comes from the topic a quarter as much
 COOLDOWN_S = {"screen": 600.0, "buzz": 3600.0, "headline": 3600.0, "notes": 1200.0, "chat": 300.0, "about": 3600.0}
@@ -58,8 +59,15 @@ class AnglePicker:
         topic_scale = TOPIC_SCALE_WHEN_SEEING if seeing else 1.0
         if seeing:
             earlier = getattr(ctx, "screen_previous", "")
-            # what it showed a little earlier, so the message can be about what CHANGED (a fight started, a level ended, a new song)
-            out.append(("screen", f"On screen right now: {ctx.screen_note}" + (f" A little earlier: {earlier}" if earlier else ""), WEIGHTS["screen"] * SCREEN_BOOST))
+            log = [s for s in getattr(ctx, "scene_log", []) if s][-3:]
+            facts = getattr(ctx, "screen_facts", "")
+            # what it showed a little earlier (and before that), so the message can be about what CHANGED (a fight started, a level ended,
+            # a new song) or about how long it has been going on; and what is known about a title or headline it shows
+            text = f"On screen right now: {ctx.screen_note}"
+            text += f" A little earlier: {earlier}" if earlier else ""
+            text += f" Before that: {'; '.join(log)}." if log else ""
+            text += f" Background on what it shows (unconfirmed): {facts}" if facts else ""
+            out.append(("screen", text, WEIGHTS["screen"] * SCREEN_BOOST))
         out += [("buzz", f"People online are saying: {line}", WEIGHTS["buzz"] * topic_scale) for line in getattr(ctx, "buzz", [])[:4]]
         out += [("headline", f"In the news: {h}", WEIGHTS["headline"] * topic_scale) for h in ctx.topic_headlines[:4]]
         if ctx.memory_note:
@@ -84,4 +92,4 @@ class AnglePicker:
         kind, text, _ = self._rng.choices(options, weights=[w for _, _, w in options], k=1)[0]
         self._used.append((kind, text, now))
         del self._used[: max(0, len(self._used) - self._memory)]
-        return text[:260]
+        return text[:SCREEN_ANGLE_CHARS if kind == "screen" else 260]

@@ -39,14 +39,21 @@ TASK_HINTS: dict[Category, str] = {
 }
 
 
+TAKE_HINT = ("This time give a real TAKE instead of a quick reaction: two short sentences. Say what you think and WHY, using one concrete detail "
+             "from your angle (a fact, a comparison, a prediction, or a question that shows you followed what happened). It must still read like a "
+             "viewer typing in a live chat, not an essay or a presentation.")
+
+
 # No sample sentences in the language rules: the small model copies them word for word ("Arre yaar, kya scene hai!" opened half of a live
 # chat's messages). They describe the register instead.
 HINGLISH_RULE = (
-    "- Language: write in Hinglish, the way a young Indian viewer types in a live chat: everyday Hindi written in the English (Roman) "
-    "alphabet, mixed naturally with simple English words, short and slangy. NEVER use Devanagari script. Keep it friendly and clean: "
-    "no Hindi slang that insults anyone, no swearing. Use simple, correct Hindi grammar. Do not start with \"Arre\" or \"Bhai\" and do not "
-    "end with \"bhai\" every time: vary how you start and how you end. If a viewer writes only in English, answer mostly in English with "
-    "a little Hindi flavour. Always write something new that answers what this viewer actually said."
+    "- Language: write in Hinglish ONLY, the way a young Indian viewer types in a live chat: Hindi sentences written in the English (Roman) "
+    "alphabet with a few English words mixed in, short and slangy. At least half of your words must be Hindi words (for example kya, hai, "
+    "nahi, bahut, accha, matlab, abhi, yaar, ye, wo, toh, kuch, sach, mast, pata): a reply with no Hindi words at all is WRONG. NEVER use "
+    "Devanagari script. Keep it friendly and clean: no Hindi slang that insults anyone, no swearing. Use simple, correct Hindi grammar. Do "
+    "not start with \"Arre\" or \"Bhai\" and do not end with \"bhai\" every time: vary how you start and how you end. Only if a viewer writes "
+    "purely in English, answer mostly in English with a little Hindi flavour. Always write something new that answers what this viewer "
+    "actually said."
 )
 
 
@@ -81,10 +88,11 @@ class PromptManager:
     def __init__(self, settings: Settings) -> None:
         self._s = settings
 
-    def system_prompt(self, profile: PersonalityProfile, game: str) -> str:
+    def system_prompt(self, profile: PersonalityProfile, game: str, words: tuple[int, int] | None = None) -> str:
+        low, high = words or (self._s.reply_target_min_words, self._s.reply_max_words)
         preamble = SAFETY_PREAMBLE.format(
             bot=self._s.bot_display_name, streamer=self._s.streamer_name, game=game or "not set yet",
-            min_words=self._s.reply_target_min_words, max_words=self._s.reply_max_words,
+            min_words=low, max_words=high,
         )
         rule = LANGUAGE_RULES.get(self._s.reply_language)
         if rule:
@@ -96,9 +104,11 @@ class PromptManager:
         context_text: str, game: str, avoid: list[str], is_new_viewer: bool = False, retry_hint: str | None = None,
         is_streamer: bool = False, is_voice: bool = False, viewer_note: str | None = None, speech_lang: str = "",
         liked: list[str] | None = None, disliked: list[str] | None = None, angle: str | None = None,
-        avoid_openers: list[str] | None = None,
+        avoid_openers: list[str] | None = None, depth: bool = False,
     ) -> list[dict[str, str]]:
         parts = [f"Stream context:\n{context_text}", "", TASK_HINTS.get(category, TASK_HINTS[Category.GENERAL])]
+        if depth:
+            parts.append(TAKE_HINT)
         if is_streamer and is_voice:
             parts.append(f"The streamer, {self._s.streamer_name}, just said the text below OUT LOUD on the live stream (speech "
                          "recognition wrote it down, so it may contain small mistakes). Answer in the chat to what they said, as "
@@ -140,6 +150,6 @@ class PromptManager:
             safe_name = escape_untrusted(username.removesuffix(" (voice)")).replace('"', "&quot;")  # the label for spoken lines is not a name
             parts.append(f'<viewer name="{safe_name}">{escape_untrusted(message)}</viewer>')
         return [
-            {"role": "system", "content": self.system_prompt(profile, game)},
+            {"role": "system", "content": self.system_prompt(profile, game, (self._s.take_min_words, self._s.take_max_words) if depth else None)},
             {"role": "user", "content": "\n".join(parts)},
         ]

@@ -244,6 +244,7 @@ def create_app(
         vision = VisionService(
             cfg, model_manager, context, lexicon, obs=ObsClient(cfg.obs_host, cfg.obs_port, obs_password), save=save_vision,
             channel=lambda: director.focus_kick_channel(),  # the video window shows the channel the bot is in (director is created just below)
+            facts=lambda title: researcher.lookup_title(title),  # what is known about a title the picture shows (researcher is created just below)
             should_look=lambda: controls.ai_enabled and cfg.ai_enabled and chat_is_idle() and streaming_now())
         learning = LearningService(cfg, model_manager, context, lexicon, save=save_learning, idle=chat_is_idle, vision=vision)
         researcher = Researcher(cfg, topic, context)

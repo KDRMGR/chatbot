@@ -99,6 +99,36 @@ class Researcher:
         self._cache[key] = (now, found)
         return found
 
+    async def lookup_title(self, title: str) -> str | None:
+        """Background for a title or headline the eyes read off the screen ("Delimitation Bill 2026"), so GUY can say something informed about
+        it. The title is searched as it is: NOT combined with the stream's topic (the topic may be about something else entirely). Same
+        switch, rate limits, cache and time-out as a viewer's question; the text that comes back is untrusted and cleaned the same way."""
+        title = clean_line(title, 90)
+        if not self.enabled or not getattr(self._s, "topic_lookup_enabled", True) or len(title.split()) < 2:
+            return None
+        now = self._clock()
+        key = f"title:{title.casefold()}"
+        hit = self._cache.get(key)
+        if hit is not None and now - hit[0] < CACHE_S:
+            return hit[1]
+        self._times = [t for t in self._times if now - t < 3600]
+        if now - self._last_at < MIN_GAP_S or len(self._times) >= MAX_PER_HOUR:
+            return None
+        self._last_at = now
+        self._times.append(now)
+        self.lookups += 1
+        try:
+            found: str | None = await asyncio.wait_for(self._topic.quick_lookup(title), timeout=float(self._s.research_timeout_s))
+            self.last_error = None
+        except asyncio.TimeoutError:
+            found, self.last_error = None, "the lookup took too long and was skipped"
+        except TopicError as exc:
+            found, self.last_error = None, str(exc)[:120]
+        if len(self._cache) >= CACHE_MAX:
+            self._cache.pop(next(iter(self._cache)))
+        self._cache[key] = (now, found)
+        return found
+
     def snapshot(self) -> dict[str, Any]:
         return {"enabled": self.enabled, "lookups": self.lookups, "last_error": self.last_error,
                 "sources": self._topic.sources() if hasattr(self._topic, "sources") else []}
