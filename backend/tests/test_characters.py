@@ -75,6 +75,6 @@ def test_a_reply_made_of_one_word_and_an_emoji_is_not_sent_and_a_real_short_one_
     minimum = Settings().reply_min_words
     assert minimum == 4
     assert clean_reply("yeh, seriously? \U0001F92F", lexicon=LEX, recent=[], min_words=minimum).reason == "too_short"  # two words and an emoji
-    assert clean_reply("\U0001F525 \U0001F525 \U0001F525 \U0001F525 ok", lexicon=LEX, recent=[], min_words=minimum).reason == "too_short"  # emoji are not words
+    assert clean_reply("ok \U0001F92F \U0001F525 yes", lexicon=LEX, recent=[], min_words=minimum).reason == "too_short"  # four tokens, two of them emoji: two words
     assert clean_reply("that was a clean play \U0001F389", lexicon=LEX, recent=[], min_words=minimum).text == "that was a clean play \U0001F389"
     assert clean_reply("hey rahul, welcome in!", lexicon=LEX, recent=[], min_words=minimum).text  # a short greeting still goes out
