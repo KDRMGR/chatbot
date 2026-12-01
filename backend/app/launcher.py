@@ -18,12 +18,16 @@ It uses the bot's own Supabase login (``scripts\\relay_login.py``), only reads/c
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
 import time
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -39,6 +43,9 @@ CRASH_WINDOW_S = 600.0
 BACKOFFS = (10.0, 30.0, 60.0, 120.0, 300.0)
 TUNNEL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 TUNNEL_DEAD = ("Tunnel not found", "Unauthorized")
+TUNNEL_RETRY_S = 30.0  # a tunnel program that exits is started again after this pause (not every 5 seconds: a missing sign-in would loop)
+NGROK_AGENT_API = "http://127.0.0.1:4040/api/tunnels"
+NGROK_URL_RE = re.compile(r"https://[a-z0-9][a-z0-9.-]{1,98}[a-z0-9]")
 
 
 def _parse_time(value: Any) -> datetime | None:
@@ -47,6 +54,35 @@ def _parse_time(value: Any) -> datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def find_ngrok() -> str | None:
+    """Where ngrok is installed (winget puts it in its Packages folder and a link in WinGet\\Links), or None."""
+    found = shutil.which("ngrok")
+    if found:
+        return found
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        winget = Path(local) / "Microsoft" / "WinGet"
+        for candidate in (winget / "Links" / "ngrok.exe", *sorted((winget / "Packages").glob("Ngrok.Ngrok*/ngrok.exe"))):
+            if candidate.exists():
+                return str(candidate)
+    return None
+
+
+def ngrok_public_url(api: str = NGROK_AGENT_API, timeout: float = 2.0) -> str | None:
+    """The https address the local ngrok agent is serving, from the agent's own local API (``GET /api/tunnels``), or None."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # a local call: never through a proxy
+    try:
+        with opener.open(api, timeout=timeout) as resp:
+            data = json.loads(resp.read(200_000))
+    except (OSError, ValueError):
+        return None
+    for tunnel in data.get("tunnels", []) if isinstance(data, dict) else []:
+        url = tunnel.get("public_url") if isinstance(tunnel, dict) else None
+        if isinstance(url, str) and NGROK_URL_RE.fullmatch(url):
+            return url
+    return None
 
 
 def port_open(host: str, port: int, timeout: float = 0.5) -> bool:
@@ -64,6 +100,8 @@ class Launcher:
         bot_up: Callable[[], bool] | None = None, spawn: Callable[[list[str], Path, Path], Any] | None = None,
         clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
         now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+        tunnel_provider: str = "cloudflare", ngrok: str | None = None, ngrok_domain: str = "",
+        agent_lookup: Callable[[], str | None] | None = None,
     ) -> None:
         self._host, self._port, self._backend, self._data, self._logs = host, port, backend_dir, data_dir, log_dir
         self._client = client
@@ -81,7 +119,10 @@ class Launcher:
         self._lost_at = 0.0
         self.tunnel: Any = None
         self.tunnel_url: str | None = None
-        self._tunnel_log = log_dir / "cloudflared.log"
+        self._provider, self._ngrok, self._ngrok_domain = tunnel_provider, ngrok, ngrok_domain
+        self._agent_lookup = agent_lookup or ngrok_public_url
+        self._tunnel_retry_at = 0.0
+        self._tunnel_log = log_dir / ("ngrok.log" if tunnel_provider == "ngrok" else "cloudflared.log")
         self._last_status = float("-inf")
         self.handled = 0
 
@@ -144,10 +185,40 @@ class Launcher:
         except OSError:
             return ""
 
+    def _tunnel_exe(self) -> str | None:
+        return self._ngrok if self._provider == "ngrok" else self._cloudflared
+
+    def _set_url(self, url: str) -> None:
+        self.tunnel_url = url
+        (self._data / "tunnel_url.txt").write_text(url + "\n", encoding="utf-8")
+        logger.info("Tunnel address: %s", url)
+
+    def _drop_url(self) -> None:
+        """No tunnel, no address: the panel must not keep showing one that no longer reaches the bot."""
+        self.tunnel_url = None
+        try:
+            (self._data / "tunnel_url.txt").unlink()
+        except OSError:
+            pass
+
     async def check_tunnel(self) -> None:
-        if not self._manage_tunnel or not self._cloudflared or not Path(self._cloudflared).exists():
+        exe = self._tunnel_exe()
+        if not self._manage_tunnel or not exe or not Path(exe).exists():
             return
-        if self.tunnel is not None and self.tunnel.poll() is None:
+        now = self._clock()
+        if self.tunnel is not None and self.tunnel.poll() is not None:
+            code = self.tunnel.poll()
+            logger.warning("The %s program exited (code %s): trying again in %d s; its log is %s", self._provider, code, TUNNEL_RETRY_S, self._tunnel_log)
+            self.tunnel = None
+            self._drop_url()
+            self._tunnel_retry_at = now + TUNNEL_RETRY_S
+        if self.tunnel is not None:
+            if self._provider == "ngrok":
+                if self.tunnel_url is None:  # the agent tells its address through its local API once it is connected
+                    url = await asyncio.to_thread(self._agent_lookup)
+                    if url:
+                        self._set_url(url)
+                return
             text = self._tunnel_text()
             tail = text[-6000:].splitlines()[-6:]
             if any(marker in line for line in tail for marker in TUNNEL_DEAD):  # Cloudflare deleted it: a new one gets a new address
@@ -159,18 +230,24 @@ class Launcher:
                 # beginning, never only at the tail.
                 match = TUNNEL_RE.findall(text[:60000])
                 if match and match[0] != self.tunnel_url:
-                    self.tunnel_url = match[0]
-                    (self._data / "tunnel_url.txt").write_text(self.tunnel_url + "\n", encoding="utf-8")
-                    logger.info("Tunnel address: %s", self.tunnel_url)
+                    self._set_url(match[0])
                 return
-        self.tunnel_url = None
+        if now < self._tunnel_retry_at:
+            return
+        self._drop_url()
         try:
             self._tunnel_log.unlink()
         except OSError:
             pass
         self._logs.mkdir(parents=True, exist_ok=True)
-        self.tunnel = self._spawn([self._cloudflared, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{self._tunnel_port}",
-                                   "--logfile", str(self._tunnel_log)], self._backend, self._logs / "cloudflared.out.log")
+        if self._provider == "ngrok":
+            args = [exe, "http", str(self._tunnel_port), "--log", str(self._tunnel_log), "--log-format", "json"]
+            if self._ngrok_domain:
+                args += ["--domain", self._ngrok_domain]
+            self.tunnel = self._spawn(args, self._backend, self._logs / "ngrok.out.log")
+        else:
+            self.tunnel = self._spawn([exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{self._tunnel_port}",
+                                       "--logfile", str(self._tunnel_log)], self._backend, self._logs / "cloudflared.out.log")
 
     # ------------------------------------------------------------------ the panel's Start button
     async def handle_commands(self) -> None:
@@ -264,7 +341,9 @@ async def amain() -> int:
     cloudflared = r"C:\Program Files (x86)\cloudflared\cloudflared.exe"
     launcher = Launcher(host=settings.host, port=settings.port, backend_dir=Path(__file__).resolve().parents[1], data_dir=settings.data_dir,
                         log_dir=settings.log_dir, client=client, cloudflared=cloudflared, tunnel_port=settings.kick_webhook_port,
-                        manage_tunnel=settings.kick_enabled, max_age_s=settings.relay_command_max_age_s)
+                        manage_tunnel=settings.kick_enabled, max_age_s=settings.relay_command_max_age_s,
+                        tunnel_provider=settings.tunnel_provider, ngrok=find_ngrok(), ngrok_domain=settings.ngrok_domain)
+    logger.info("Tunnel program: %s", settings.tunnel_provider)
     logger.info("Launcher started")
     await launcher.run()
     return 0

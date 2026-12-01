@@ -94,7 +94,7 @@ class FakeClient:
         self.status.append(data)
 
 
-def make(tmp_path, *, up=False, client=None, tunnel=False):
+def make(tmp_path, *, up=False, client=None, tunnel=False, provider="cloudflare", lookup=None, domain=""):
     clock = Clock()
     state = {"up": up}
     spawned: list[tuple[list[str], str]] = []
@@ -114,8 +114,9 @@ def make(tmp_path, *, up=False, client=None, tunnel=False):
     fake_exe = tmp_path / "cloudflared.exe"
     fake_exe.write_text("x")
     launcher = Launcher(backend_dir=tmp_path, data_dir=tmp_path, log_dir=tmp_path / "logs", client=client, python="python.exe",
-                        cloudflared=str(fake_exe) if tunnel else None, manage_tunnel=tunnel, bot_up=lambda: state["up"], spawn=spawn,
-                        clock=clock, sleep=sleep, now=lambda: NOW)
+                        cloudflared=str(fake_exe) if tunnel and provider == "cloudflare" else None, manage_tunnel=tunnel,
+                        ngrok=str(fake_exe) if tunnel and provider == "ngrok" else None, tunnel_provider=provider, ngrok_domain=domain,
+                        agent_lookup=lookup, bot_up=lambda: state["up"], spawn=spawn, clock=clock, sleep=sleep, now=lambda: NOW)
     return SimpleNamespace(l=launcher, state=state, spawned=spawned, procs=procs, clock=clock, tmp=tmp_path)
 
 
@@ -406,3 +407,82 @@ async def test_the_published_status_carries_the_tunnel_address_when_the_launcher
     (svc._s.data_dir / "tunnel_url.txt").write_text("https://evil.example/x\
 ", encoding="utf-8")
     assert (await svc.build_status())["tunnel_url"] is None  # only a Cloudflare quick-tunnel address is ever shown
+
+
+# ---------------------------------------------------------------------------- ngrok: a free account's fixed address
+async def test_ngrok_is_started_with_the_webhook_port_and_the_fixed_domain_and_its_address_is_taken_from_the_agent(tmp_path):
+    answers = iter([None, "https://name.ngrok-free.dev"])  # asked from the tick after the spawn: the first answer is "not connected yet"
+    asked: list[int] = []
+
+    def lookup():
+        asked.append(1)
+        return next(answers, "https://name.ngrok-free.dev")
+
+    r = make(tmp_path, up=True, tunnel=True, provider="ngrok", lookup=lookup, domain="name.ngrok-free.dev")
+    await r.l.tick()
+    args, log_name = next(s for s in r.spawned if "cloudflared.exe" in s[0][0])
+    assert args[1:3] == ["http", "8787"] and args[args.index("--domain") + 1] == "name.ngrok-free.dev" and "--log" in args and log_name == "ngrok.out.log"
+    assert r.l.tunnel_url is None  # the agent is not connected yet: no address is invented
+    await r.l.tick()
+    assert r.l.tunnel_url is None
+    await r.l.tick()
+    assert r.l.tunnel_url == "https://name.ngrok-free.dev" and (r.tmp / "tunnel_url.txt").read_text().strip() == "https://name.ngrok-free.dev"
+    n = len(asked)
+    await r.l.tick()
+    assert len(asked) == n  # once the address is known the agent is not asked again
+
+
+async def test_without_a_domain_in_the_settings_ngrok_is_not_given_one(tmp_path):
+    r = make(tmp_path, up=True, tunnel=True, provider="ngrok", lookup=lambda: None)
+    await r.l.tick()
+    assert "--domain" not in next(s for s in r.spawned if "cloudflared.exe" in s[0][0])[0]
+
+
+async def test_a_tunnel_program_that_exits_is_started_again_only_after_a_pause_and_its_address_is_dropped(tmp_path):
+    """Without the pause a missing ngrok sign-in would start it again every 5 seconds."""
+    from app.launcher import TUNNEL_RETRY_S
+
+    r = make(tmp_path, up=True, tunnel=True, provider="ngrok", lookup=lambda: "https://name.ngrok-free.dev")
+    await r.l.tick()
+    await r.l.tick()
+    assert r.l.tunnel_url and (r.tmp / "tunnel_url.txt").exists()
+    tunnel_procs = lambda: [p for p, s in zip(r.procs, r.spawned) if "cloudflared.exe" in s[0][0]]  # noqa: E731
+    tunnel_procs()[0].code = 1  # ngrok exited (for example: not signed in)
+    await r.l.tick()
+    assert r.l.tunnel_url is None and not (r.tmp / "tunnel_url.txt").exists()  # the panel must not show an address that no longer works
+    assert len(tunnel_procs()) == 1
+    r.clock.t += TUNNEL_RETRY_S - 1
+    await r.l.tick()
+    assert len(tunnel_procs()) == 1  # still waiting
+    r.clock.t += 2
+    await r.l.tick()
+    assert len(tunnel_procs()) == 2
+
+
+def test_the_agents_answer_is_checked_before_it_is_trusted_and_the_panel_only_shows_known_hosts():
+    from app.launcher import NGROK_URL_RE, ngrok_public_url
+
+    assert ngrok_public_url("http://127.0.0.1:1/api/tunnels", timeout=0.3) is None  # no agent running: no address
+    assert NGROK_URL_RE.fullmatch("https://name.ngrok-free.dev") and not NGROK_URL_RE.fullmatch("http://name.ngrok-free.dev")
+    assert not NGROK_URL_RE.fullmatch("https://name.ngrok-free.dev/path") and not NGROK_URL_RE.fullmatch("https://evil .com")
+
+
+async def test_the_status_shows_an_ngrok_address_and_still_refuses_unknown_hosts(make_app_client):
+    fake, svc, app, client, _ = await relay_rig(make_app_client)
+    svc._s.data_dir.mkdir(parents=True, exist_ok=True)
+    for text, shown in (("https://name.ngrok-free.dev", "https://name.ngrok-free.dev"), ("https://a-b.ngrok.app", "https://a-b.ngrok.app"),
+                        ("https://evil.example.com", None), ("https://ngrok-free.dev.evil.com", None), ("http://name.ngrok-free.dev", None)):
+        (svc._s.data_dir / "tunnel_url.txt").write_text(text + chr(10), encoding="utf-8")
+        assert (await svc.build_status())["tunnel_url"] == shown, text
+
+
+def test_the_tunnel_settings_are_checked(tmp_path):
+    import pytest as _pytest
+
+    from app.config import Settings
+
+    assert Settings(state_dir=tmp_path).tunnel_provider == "cloudflare"
+    assert Settings(state_dir=tmp_path, tunnel_provider="ngrok", ngrok_domain="name.ngrok-free.dev").ngrok_domain == "name.ngrok-free.dev"
+    for bad in ({"tunnel_provider": "frp"}, {"ngrok_domain": "https://name.ngrok-free.dev"}, {"ngrok_domain": "a b"}, {"ngrok_domain": "x/y"}):
+        with _pytest.raises(ValueError):
+            Settings(state_dir=tmp_path, **bad)

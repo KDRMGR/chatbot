@@ -221,6 +221,8 @@ class Settings:
     kick_webhook_port: int = 8787  # loopback only; the tunnel program (ngrok, Cloudflare Tunnel) forwards Kick's calls here
     kick_oauth_port: int = 8789  # the sign-in redirect http://localhost:<port>/callback; register exactly this in the Kick app
     kick_webhook_public_url: str | None = None  # the public URL you typed into Kick's settings; shown in the dashboard only
+    tunnel_provider: str = "cloudflare"  # which program the launcher (app/launcher.py) keeps running: "cloudflare" (quick tunnel, a NEW address every start) or "ngrok" (free account: one fixed address)
+    ngrok_domain: str = ""  # ngrok only: your fixed domain (for example name.ngrok-free.dev); empty = ngrok's default for the account
     kick_message_type: str = "bot"  # "bot" = posts under the app's bot identity (documented); "user" = posts as the signed-in account
     kick_reply_threads: bool = False  # answer as a threaded reply (reply_to_message_id); off until seen working live
     # The channel to chat in, when it is NOT the signed-in account's own (the bot account chats in another channel, e.g. "stealhmodegg").
@@ -325,6 +327,10 @@ class Settings:
         unknown = [e for e in self.kick_events if e not in KICK_SUPPORTED_EVENTS]
         if unknown or not self.kick_events:
             raise ValueError(f"kick_events must be a non-empty subset of {sorted(KICK_SUPPORTED_EVENTS)} (got {unknown or 'none'})")
+        if self.tunnel_provider not in ("cloudflare", "ngrok"):
+            raise ValueError("tunnel_provider must be cloudflare or ngrok")
+        if self.ngrok_domain and not re.fullmatch(r"[a-z0-9]([a-z0-9.-]{1,98}[a-z0-9])", self.ngrok_domain):
+            raise ValueError("ngrok_domain must be a host name such as name.ngrok-free.dev (no https://, no path)")
         if not 0 <= self.kick_webhook_port <= 65535 or not 1 <= self.kick_oauth_port <= 65535:
             raise ValueError("kick ports must be between 1 and 65535")
         if self.kick_webhook_port in (self.port, self.kick_oauth_port) and self.kick_webhook_port != 0:

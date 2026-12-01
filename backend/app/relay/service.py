@@ -214,7 +214,7 @@ class RelayService:
             text = (self._s.data_dir / "tunnel_url.txt").read_text(encoding="utf-8").strip()
         except (OSError, AttributeError, TypeError):
             return None
-        return text if re.fullmatch(r"https://[a-z0-9-]+\.trycloudflare\.com", text) else None
+        return text if re.fullmatch(r"https://[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:trycloudflare\.com|ngrok-free\.dev|ngrok-free\.app|ngrok\.app|ngrok\.dev|ngrok\.io)", text) else None
 
     async def publish_status(self) -> None:
         await self._client.publish_status(await self.build_status())
