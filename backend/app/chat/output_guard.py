@@ -93,7 +93,9 @@ FORMAL_PHRASES = (
 )
 _SENTENCES = re.compile(r"(?<=[.!?…])\s+")
 _FILLER_OPENERS = re.compile(
-    r"^(?:(?:arre|arey|oye|oh|ohh|wow|woah|whoa|haha|hehe|lol|bhai|bro|yaar|dekho|dekh|wah|waah|mast|haan|accha|achha|yo)\b[\s,!.:\-]*)+", re.I)
+    r"^(?:(?:arre|arey|oye|oh|ohh|wow|woah|whoa|haha|hehe|lol|bhai|bro|yaar|dekho|dekh|wah|waah|mast|haan|accha|achha|yo|yeh|yeah|yep|hmm+|oof|okay)\b[\s,!.:\-]*)+", re.I)
+# any one-word interjection that opens a message: "Yeh, ...", "Nice! ...", "Honestly, ..." (the first word, then a comma or a stop)
+_INTERJECTION = re.compile(r"^\s*([A-Za-z']{2,12})\s*[,!.:]\s+(?=\S)")
 _COMMON_FIRST_WORDS = frozenset("i the that this it you we what who how why did do is are a and but so there".split())
 _STOP = frozenset(
     "the and but for with that this these those your yours they them have has had were been very just really also than then there here what when "
@@ -273,6 +275,13 @@ def clean_reply(
     last = recent[-4:]
     if _starts_with_filler(text) and any(_starts_with_filler(p) for p in last[-2:]):
         text = _strip_filler(text, min_words)
+    # The model swaps one tic for the next ("Arre" -> "Yeh" -> ...), copying the opening of its own earlier lines: whatever one-word
+    # interjection opens this message, it is dropped when one of the last three messages opened with the same word.
+    opening = _INTERJECTION.match(text)
+    if opening and opening.group(1).casefold() not in _COMMON_FIRST_WORDS and any(_first_word(p) == opening.group(1).casefold() for p in last[-3:]):
+        rest = text[opening.end():]
+        if word_count(rest) >= min_words:
+            text = rest[:1].upper() + rest[1:]
     if text.rstrip().endswith("?") and len(last) >= 2 and all(p.rstrip().endswith("?") for p in last[-2:]):
         text = _drop_closing_question(text, min_words)
     if streamer and any(streamer.casefold() in p.casefold() for p in last[-3:]):

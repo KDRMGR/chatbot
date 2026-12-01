@@ -75,7 +75,7 @@ class SessionContext:
         secs = max(0, int((self._clock() - self.started_at).total_seconds()))
         return f"{secs // 3600:02d}:{secs % 3600 // 60:02d}:{secs % 60:02d}"
 
-    def render(self, max_chars: int = 700, focused: bool = False) -> str:
+    def render(self, max_chars: int = 700, focused: bool = False, news: bool = True) -> str:
         """Compact text for the prompt. Viewer-originated strings are escaped: they stay untrusted data.
 
         ``focused``: the message has ONE chosen angle (chat/angles.py), so only who/what/when and the recent chat are given. With the About
@@ -92,8 +92,10 @@ class SessionContext:
                 lines.append(f"- {who}: {escape_untrusted(text)}")
         out = "\n".join(lines)
         out = out if len(out) <= max_chars else out[: max_chars - 1].rstrip() + "…"
-        headlines = [h for h in self.topic_headlines if not is_sensitive(h)]
-        buzz = [b for b in self.buzz if not is_sensitive(b)]
+        # ``news``: headlines and online posts are background for a question about the game or its news; in an everyday reply they pulled
+        # the answer off the viewer's words ("anyone here?" was answered with a character's birthday).
+        headlines = [h for h in self.topic_headlines if news and not is_sensitive(h)]
+        buzz = [b for b in self.buzz if news and not is_sensitive(b)]
         if focused or not (self.topic_notes or headlines or self.screen_note or self.memory_note or self.lookup_note or buzz):
             return out
         # The background note, the headlines and the other notes have their own budgets (all capped when they are stored) so they

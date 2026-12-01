@@ -116,7 +116,7 @@ class Settings:
     topic_news_region: str = "IN"
 
     # --- eyes: a one-sentence description of what the stream shows, from a picture taken every vision_interval_s (see vision/service.py) ---
-    vision_source: str = "off"  # off | obs (what viewers see, via OBS's WebSocket server) | screen (this PC's screen, or one window)
+    vision_source: str = "off"  # off | obs (what viewers see, via OBS) | player (a video-only window of the Kick channel that the bot opens itself) | screen (one window you pick)
     vision_interval_s: float = 30.0
     vision_window: str = ""  # screen only: part of a window's title. Normally you pick the window in the panel; the whole screen is never captured
     vision_max_width: int = 960  # the picture is shrunk to about this width before it is looked at (it never leaves this PC)
@@ -306,8 +306,8 @@ class Settings:
         if self.conversation_sticky_s < 0:
             raise ValueError("conversation_sticky_s cannot be negative")
         self.vision_source = self.vision_source.strip().lower()
-        if self.vision_source not in ("off", "obs", "screen"):
-            raise ValueError("vision_source must be off, obs or screen")
+        if self.vision_source not in ("off", "obs", "screen", "player"):
+            raise ValueError("vision_source must be off, obs, screen or player")
         if self.vision_interval_s < 10 or not 320 <= self.vision_max_width <= 1920 or not 20 <= self.vision_num_predict <= 200:
             raise ValueError("vision_interval_s must be at least 10, vision_max_width 320-1920 and vision_num_predict 20-200")
         if self.obs_host not in ("127.0.0.1", "localhost", "::1") or not 1 <= self.obs_port <= 65535:

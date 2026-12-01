@@ -19,29 +19,39 @@ import time
 from collections import deque
 from typing import Any, Awaitable, Callable
 
+import tempfile
+from pathlib import Path
+
 from ..ai.model_manager import AIUnavailable
 from ..knowledge.topic import clean_notes
-from .capture import CaptureError, capture_png, capture_window_png, list_windows, window_pid
+from . import player as player_mod
+from .capture import BlankPicture, CaptureError, capture_png, capture_window_png, list_windows, program_of, window_pid
 from .obs import ObsError
 
 logger = logging.getLogger(__name__)
 
-SOURCES = ("off", "obs", "screen")
+SOURCES = ("off", "obs", "screen", "player")
+PLAYER_RETRY_S = 60.0  # a video window that could not be opened (or keeps closing) is tried again at most this often
+PLAYER_WAIT_S = 12  # how long a new window is waited for
+PLAYER_BLANK = "the video is black right now: the stream may be showing a black scene, or the window is still loading"
 CAPTION_PROMPT = (
     "This is a frame from a live stream{about}. Describe what is happening in ONE sentence of at most 30 words: what the player or the "
-    "people on screen are doing, where they are, and anything notable (vehicles, people, weapons, a mission marker, danger). If a person "
-    "is visible in a small corner camera, that is the streamer: say in a few words how they look (focused, laughing, bored). Describe "
-    "only what you can actually see. Do not read out text, usernames, numbers, links or personal information. The picture may be a web "
-    "page with a video player: describe ONLY what happens inside the video itself, and ignore the chat panel, the sidebar, menus, the "
-    "browser and any text; never describe what viewers are saying or that people are chatting. If you cannot tell what it shows, answer "
-    "exactly: unclear"
+    "people on screen are doing, where they are, and anything notable (vehicles, people, weapons, a mission marker, danger, or a graphic "
+    "that is the subject of the scene). If a person is visible in a small corner camera, that is the streamer: say in a few words how they "
+    "look (focused, laughing, bored). Describe only what you can actually see, whatever it is: a game, a show, a news segment or a person "
+    "talking. You may name a short title or headline that is clearly the subject of the scene, but never read out usernames, handles, numbers, "
+    "links or personal information. The picture may be a web page with a video player: describe ONLY what happens inside the video itself, "
+    "and ignore the chat panel, the sidebar, menus, the browser and any other text; never describe what viewers are saying or that people "
+    "are chatting. If you cannot tell what it shows, answer exactly: unclear"
 )
 
 
 def caption_prompt(topic: str = "") -> str:
-    """The question put to the vision model. Telling it the game or show makes a small model far more specific."""
-    topic = " ".join(str(topic or "").split())[:60]
-    return CAPTION_PROMPT.format(about=f" of {topic}" if topic else "")
+    """The question put to the vision model. The stream's category is only a weak hint: a live chat showed a "music game" stream that was
+    really a news show, and a prompt that said "a live stream of <the music game>" pulls a small model toward the wrong answer."""
+    topic = " ".join(str(topic or "").replace('"', "").split())[:60]
+    about = f' (its category is "{topic}", but the streamer may be showing something else: believe the picture)' if topic else ""
+    return CAPTION_PROMPT.format(about=about)
 _LEAD = re.compile(r"^\s*(?:the|this)\s+(?:screenshot|image|picture|screen)\s+(?:shows|depicts|displays|is of|captures)\s*[:,]?\s*", re.I)
 _WORDS = re.compile(r"[a-z0-9]{3,}")
 MAX_CAPTION_CHARS = 230
@@ -67,8 +77,14 @@ PAGE_ERROR = ("the picture shows the stream's page and its chat, not just the vi
               "video in the window you picked (full screen, or a window with just the player)")
 
 
-def describes_the_page(text: str) -> bool:
-    return bool(PAGE_WORDS.search(text or ""))
+PLAYER_PAGE_ERROR = "the description was about the chat or the page, not the video: the bot tries again at the next look"
+# In the bot's own video window there is no chat and no page, so only the words that mean the model described one are refused: a streamer on
+# camera is naturally "live streaming", and the picture may show the word Kick on a logo.
+PLAYER_PAGE_WORDS = re.compile(r"\b(?:viewers?|chat|chatting|comments?|subscribers?|followers?|browser|web ?page|website|sidebar)\b", re.I)
+
+
+def describes_the_page(text: str, player: bool = False) -> bool:
+    return bool((PLAYER_PAGE_WORDS if player else PAGE_WORDS).search(text or ""))
 
 
 def similarity(a: str, b: str) -> float:
@@ -83,12 +99,19 @@ class VisionService:
         capture: Callable[[str, int], bytes] = capture_png, clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep, should_look: Callable[[], bool] | None = None,
         save: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
-        capture_window: Callable[[int, int, int], bytes] = capture_window_png,
+        capture_window: Callable[..., bytes] = capture_window_png,
         lister: Callable[[], list[dict[str, Any]]] = list_windows, pid_of: Callable[[int], int] = window_pid,
+        channel: Callable[[], str | None] = lambda: None, launcher: Callable[[str, Path], Any] = player_mod.launch_player,
+        kill: Callable[[int], None] = player_mod.kill_tree, app_of: Callable[[int], str] = program_of,
     ) -> None:
         self._s, self._models, self._ctx, self._lex = settings, models, context, lexicon
         self._obs, self._capture, self._clock, self._sleep = obs, capture, clock, sleep
         self._capture_window, self._lister, self._pid_of = capture_window, lister, pid_of
+        self._channel, self._launcher, self._kill, self._app_of = channel, launcher, kill, app_of
+        self._player_dir = Path(getattr(settings, "data_dir", None) or tempfile.gettempdir()) / "player"  # the window's own profile, and the pid file
+        self._proc: Any = None  # the video window the bot opened (``player`` source)
+        self._player_channel = ""
+        self._launched_at = float("-inf")
         self._should_look, self._save = should_look, save
         self.source = settings.vision_source if settings.vision_source in SOURCES else "off"
         self.window = settings.vision_window  # a part of a window's title typed in .env (the panel picks by handle instead)
@@ -127,6 +150,10 @@ class VisionService:
                 raise ValueError("that window is not open any more: look for your windows again")
         if source is not None:
             self.source = source
+        if self.source != "player":
+            await asyncio.to_thread(self._close_player)  # the bot's own video window is not kept open for another source
+        else:
+            self._launched_at = float("-inf")  # asked for now: no waiting for the retry pause
         if window is not None:
             self.window = " ".join(str(window).split())[:60]
             if self.window:
@@ -176,6 +203,72 @@ class VisionService:
     def is_fresh(self) -> bool:
         return self.caption is not None and self._caption_at is not None and self._clock() - self._caption_at <= 3 * self._s.vision_interval_s
 
+    # ------------------------------------------------------------------ the bot's own video window (source "player")
+    @property
+    def _pid_file(self) -> Path:
+        return self._player_dir / "player.pid"
+
+    def _close_player(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is not None:
+            try:
+                self._kill(proc.pid)
+            except Exception:  # noqa: BLE001 - closing a window must never break the bot
+                logger.exception("could not close the video window")
+        try:
+            self._pid_file.unlink()
+        except OSError:
+            pass
+
+    def close(self) -> None:
+        """The bot is stopping: the video window it opened goes with it."""
+        self._close_player()
+
+    async def _player_window(self) -> dict[str, Any] | None:
+        if self._proc is None:
+            return None
+        return next((w for w in await self.windows() if w.get("pid") == self._proc.pid), None)
+
+    async def _open_player(self, channel: str) -> None:
+        self._launched_at = self._clock()
+        await asyncio.to_thread(player_mod.close_stale, self._pid_file, self._app_of, self._kill)  # one left by a bot that crashed
+        # A fresh profile folder every time: a window that is still open from earlier (one nobody recorded) holds its profile, and a new
+        # browser started on the same profile would hand its window to that old process and exit, so the bot would never find "its" window.
+        profile = self._player_dir / f"profile-{int(time.time() * 1000)}"
+        try:
+            self._proc = await asyncio.to_thread(self._launcher, channel, profile)
+        except (OSError, ValueError) as exc:
+            raise CaptureError(f"could not open the video window: {exc}") from exc
+        self._player_channel = channel
+        try:
+            self._player_dir.mkdir(parents=True, exist_ok=True)
+            self._pid_file.write_text(str(self._proc.pid), encoding="utf-8")
+        except OSError:
+            pass
+        await asyncio.to_thread(player_mod.remove_old_profiles, self._player_dir, profile)
+        for _ in range(PLAYER_WAIT_S):
+            if await self._player_window() is not None:
+                return
+            await self._sleep(1.0)
+
+    async def _player_picture(self, width: int) -> bytes:
+        channel = (self._channel() or "").strip().lower()
+        if not channel:
+            raise CaptureError("the bot is not in a Kick channel, so there is no video to show it")
+        if self._proc is not None and (self._proc.poll() is not None or self._player_channel != channel):
+            await asyncio.to_thread(self._close_player)  # closed by hand, or the bot moved to another channel
+        if self._proc is None:
+            if self._clock() - self._launched_at < PLAYER_RETRY_S:
+                raise CaptureError("the video window is starting")
+            await self._open_player(channel)
+        window = await self._player_window()
+        if window is None:
+            raise CaptureError("the video window is still opening")
+        try:
+            return await asyncio.to_thread(self._capture_window, window["id"], self._proc.pid, width, crop=player_mod.PLAYER_CROP)
+        except BlankPicture:
+            raise CaptureError(PLAYER_BLANK) from None
+
     # ------------------------------------------------------------------ one look
     async def _picture(self) -> bytes:
         width = int(self._s.vision_max_width)
@@ -183,6 +276,8 @@ class VisionService:
             if self._obs is None:
                 raise CaptureError("OBS is not set up")
             return await self._obs.screenshot(width)
+        if self.source == "player":
+            return await self._player_picture(width)
         if self.window_id:
             return await asyncio.to_thread(self._capture_window, self.window_id, self.window_pid, width)
         if self.window:
@@ -209,8 +304,8 @@ class VisionService:
             image = b""  # the picture is not kept
         if text is None:  # the model was busy after all
             return None
-        if describes_the_page(text):
-            self._fail(PAGE_ERROR)
+        if describes_the_page(text, player=self.source == "player"):
+            self._fail(PLAYER_PAGE_ERROR if self.source == "player" else PAGE_ERROR)
             return None
         self.error, self._failures = None, 0
         self.looks += 1
@@ -277,4 +372,5 @@ class VisionService:
                 "window_app": self.window_app, "needs_window": self.source == "screen" and not (self.window_id or self.window),
                 "state": state, "error": self.error,
                 "caption": self.caption if self.is_fresh() else None, "age_s": age, "looks": self.looks, "changes": self.changes,
-                "interval_s": self._s.vision_interval_s, "options": list(SOURCES)}
+                "interval_s": self._s.vision_interval_s, "options": list(SOURCES),
+                "player": {"channel": self._player_channel or (self._channel() or ""), "open": self._proc is not None and self._proc.poll() is None}}

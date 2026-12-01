@@ -100,7 +100,8 @@ class ResponseGenerator:
             messages = self._prompts.build(
                 profile=profile, category=category, username=username, message=message,
                 # with one angle chosen, the other background would only be mixed into it (the same few facts in every message)
-                context_text=self._ctx.render(self._s.context_max_chars, focused=bool(self._ctx.angle)), game=self._ctx.game,
+                context_text=self._ctx.render(self._s.context_max_chars, focused=bool(self._ctx.angle), news=category is Category.QUESTION),
+                game=self._ctx.game,
                 avoid=recent, avoid_openers=opening_words(recent), is_new_viewer=is_new_viewer, retry_hint=retry_hint, is_streamer=is_streamer,
                 is_voice=is_voice, viewer_note=viewer_note, speech_lang=speech_lang, liked=list(self._ctx.liked), disliked=list(self._ctx.disliked), angle=self._ctx.angle or None,
             )

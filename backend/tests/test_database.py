@@ -105,3 +105,20 @@ async def test_naive_datetimes_are_refused(repo):
     with pytest.raises(StatementError, match="naive datetime"):
         await r.start_session(datetime.now())  # naive: classic timezone bug, rejected loudly
     await r.start_session(datetime.now(timezone.utc))
+
+
+async def test_an_existing_install_gets_the_jobs_added_later_but_keeps_everything_it_edited(repo):
+    """RoastBot and StreamBuddy were given the screen reactions (proactive_hype) after the first install: existing rows must get that job too."""
+    r, engine = repo
+    assert await r.seed_personalities(default_personality_rows(), now_utc()) == 5
+    with engine.begin() as conn:  # the database as it was before
+        conn.execute(text("UPDATE personalities SET categories='[\"joke\", \"gameplay_suggestion\"]', system_prompt='EDITED', enabled=0 WHERE name='RoastBot'"))
+        conn.execute(text("UPDATE personalities SET categories='[\"general\", \"proactive_quiet\"]' WHERE name='StreamBuddy'"))
+    assert await r.seed_personalities(default_personality_rows(), now_utc()) == 0  # nothing new is inserted
+    rows = {p["name"]: p for p in await r.list_personalities()}
+    assert "proactive_hype" in rows["RoastBot"]["categories"] and rows["RoastBot"]["categories"].count("joke") == 1
+    assert rows["RoastBot"]["system_prompt"] == "EDITED" and rows["RoastBot"]["enabled"] is False  # the streamer's edits stay
+    assert {"proactive_hype", "proactive_general"} <= set(rows["StreamBuddy"]["categories"])
+    assert await r.seed_personalities(default_personality_rows(), now_utc()) == 0
+    again = {p["name"]: p for p in await r.list_personalities()}
+    assert again["StreamBuddy"]["categories"] == rows["StreamBuddy"]["categories"]  # running it again changes nothing

@@ -25,7 +25,7 @@ _DEFAULTS: list[dict[str, Any]] = [
         "name": "RoastBot", "file": "roastbot.md",
         "description": "Playful, harmless banter about in-game chaos. Never about people.",
         "cooldown_seconds": 90, "frequency": 0.5, "priority": 1,
-        "categories": ["joke", "gameplay_suggestion"],
+        "categories": ["joke", "gameplay_suggestion", "proactive_hype"],  # proactive_hype = a reaction to what is on screen
     },
     {
         "name": "QuizBot", "file": "quizbot.md",
@@ -37,7 +37,7 @@ _DEFAULTS: list[dict[str, Any]] = [
         "name": "StreamBuddy", "file": "streambuddy.md",
         "description": "Starts discussions when chat is quiet and invites community participation.",
         "cooldown_seconds": 300, "frequency": 0.4, "priority": 1,
-        "categories": ["general", "proactive_quiet", "proactive_general"],
+        "categories": ["general", "proactive_quiet", "proactive_general", "proactive_hype"],
     },
 ]
 

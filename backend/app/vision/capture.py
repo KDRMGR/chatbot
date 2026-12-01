@@ -21,6 +21,10 @@ class CaptureError(Exception):
     """A picture could not be taken; the message is safe to show in the panel."""
 
 
+class BlankPicture(CaptureError):
+    """The window was captured but is all one colour (a black video, a hardware-drawn full-screen window, or a page still loading)."""
+
+
 def _win32():  # noqa: ANN202
     if sys.platform != "win32":
         raise CaptureError("window capture only works on Windows")
@@ -97,8 +101,9 @@ def list_windows() -> list[dict]:
         if hwnd and _is_candidate(hwnd):
             title = " ".join(_title_of(hwnd).split())
             if title:
-                app = _app_of(_pid_of(hwnd))
-                found.append({"id": int(hwnd), "title": title[:80], "app": app, "browser": app in BROWSERS})
+                pid = _pid_of(hwnd)
+                app = _app_of(pid)
+                found.append({"id": int(hwnd), "title": title[:80], "app": app, "browser": app in BROWSERS, "pid": pid})
         return True
 
     user32.EnumWindows(proc(each), 0)
@@ -139,17 +144,18 @@ def capture_png(window: str = "", max_width: int = 960) -> bytes:
     return _grab(hwnd, max_width)
 
 
-def capture_window_png(hwnd: int, pid: int = 0, max_width: int = 960) -> bytes:
-    """PNG of the window with this handle (as long as it still belongs to the same program, ``pid``)."""
+def capture_window_png(hwnd: int, pid: int = 0, max_width: int = 960, crop: tuple[float, float] = (0.0, 0.0)) -> bytes:
+    """PNG of the window with this handle (as long as it still belongs to the same program, ``pid``). ``crop``: share of the height to cut
+    off at the top and at the bottom (the player's own header and controls)."""
     ctypes, _ = _win32()
     if not hwnd or not ctypes.windll.user32.IsWindow(hwnd):
         raise CaptureError("the window you picked is closed: pick it again")
     if pid and _pid_of(hwnd) != pid:
         raise CaptureError("the window you picked is gone (its handle now belongs to something else): pick it again")
-    return _grab(hwnd, max_width)
+    return _grab(hwnd, max_width, crop)
 
 
-def _grab(hwnd: int, max_width: int) -> bytes:
+def _grab(hwnd: int, max_width: int, crop: tuple[float, float] = (0.0, 0.0)) -> bytes:
     ctypes, wintypes = _win32()
     user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
     try:
@@ -186,6 +192,17 @@ def _grab(hwnd: int, max_width: int) -> bytes:
         gdi32.DeleteObject(bitmap)
         gdi32.DeleteDC(memory_dc)
         user32.ReleaseDC(0, screen_dc)
+    top, bottom = max(0, int(height * crop[0])), max(0, int(height * crop[1]))
+    if top or bottom:
+        if height - top - bottom < MIN_SIDE:
+            raise CaptureError("the window is too small to look at")
+        pixels = pixels[top * width * 4:(height - bottom) * width * 4]  # whole rows only: a plain slice
+        height -= top + bottom
     if looks_blank(pixels):
-        raise CaptureError("the picture is blank (a hardware-drawn full-screen window gives a black frame): use OBS instead")
+        raise BlankPicture("the picture is blank (a black video, a page still loading, or a hardware-drawn full-screen window): use OBS instead")
     return bgra_to_png(width, height, pixels, max_width)
+
+
+def program_of(pid: int) -> str:
+    """The program file name that owns a process (chrome.exe), or '' when Windows will not say."""
+    return _app_of(pid) if pid else ""

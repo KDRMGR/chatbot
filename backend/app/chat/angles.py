@@ -50,7 +50,9 @@ class AnglePicker:
     def candidates(self, ctx: Any) -> list[tuple[str, str, float]]:
         out: list[tuple[str, str, float]] = []
         if ctx.screen_note:
-            out.append(("screen", f"On screen right now: {ctx.screen_note}", WEIGHTS["screen"]))
+            earlier = getattr(ctx, "screen_previous", "")
+            # what it showed a little earlier, so the message can be about what CHANGED (a fight started, a level ended, a new song)
+            out.append(("screen", f"On screen right now: {ctx.screen_note}" + (f" A little earlier: {earlier}" if earlier else ""), WEIGHTS["screen"]))
         out += [("buzz", f"People online are saying: {line}", WEIGHTS["buzz"]) for line in getattr(ctx, "buzz", [])[:4]]
         out += [("headline", f"In the news: {h}", WEIGHTS["headline"]) for h in ctx.topic_headlines[:4]]
         if ctx.memory_note:

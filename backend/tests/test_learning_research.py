@@ -572,7 +572,8 @@ async def test_a_scene_change_makes_the_bot_speak_about_it_once_and_only_when_ch
     c.scheduler._states[c.scheduler._platforms[0]].last_bot = None
     clock.advance(100)
     attempts = await c.scheduler.tick()
-    assert [a["activity"] for a in attempts] == ["screen"] and attempts[0]["personality"] == "HypeBot" and attempts[0]["action"] == "replied"
+    assert [a["activity"] for a in attempts] == ["screen"] and attempts[0]["action"] == "replied"
+    assert attempts[0]["personality"] in ("HypeBot", "RoastBot", "StreamBuddy")  # three voices can react to the picture (it used to be HypeBot alone)
     assert c.vision.has_change() is False  # spoken about: it will not be repeated until the picture changes again
     clock.advance(1000)
     sim.sent.clear()
@@ -590,7 +591,7 @@ async def test_the_screen_timer_alone_never_makes_the_bot_speak(make_sched):
 async def test_the_eyes_the_lookup_and_learning_have_checked_api_switches(make_app_client):
     client, app = await make_app_client()
     shown = (await client.get("/api/vision")).json()
-    assert shown["source"] == "off" and shown["state"] == "off" and shown["options"] == ["off", "obs", "screen"]
+    assert shown["source"] == "off" and shown["state"] == "off" and shown["options"] == ["off", "obs", "screen", "player"]
     for bad in ({"source": "webcam"}, {"source": 5}, {"window": 5}, {}, {"x": 1}, []):
         assert (await client.post("/api/vision", json=bad)).status_code == 422, bad
     ok = await client.post("/api/vision", json={"source": "obs", "window": "My Game"})

@@ -208,3 +208,15 @@ def test_two_shared_words_in_a_short_unprompted_message_are_the_same_topic_but_o
     assert guard("That note keeps popping up, seriously? You okay?", recent, strict_repeat=True).reason == "repeat"
     assert guard("That note keeps popping up, seriously? You okay?", recent).text  # a reply to a viewer is not held to this
     assert guard("Nobody has touched the drums for ages, seriously?", ["That drum solo earlier was great"], strict_repeat=True).text  # one word: fine
+
+
+def test_a_screen_angle_carries_what_it_showed_a_little_earlier_so_the_message_can_be_about_the_change():
+    ctx = SessionContext("S", "pop'n music")
+    ctx.screen_note = "A boss fight starts with a huge red monster."
+    ctx.screen_previous = "A quiet shop menu with items on shelves."
+    picker = AnglePicker(random.Random(1))
+    text = picker.pick(ctx, prefer="screen")
+    assert text.startswith("On screen right now: A boss fight") and "A little earlier: A quiet shop menu" in text
+    ctx2 = SessionContext("S", "x")
+    ctx2.screen_note = "A boss fight starts."
+    assert AnglePicker().pick(ctx2, prefer="screen") == "On screen right now: A boss fight starts."  # no earlier picture: nothing added

@@ -258,14 +258,22 @@ class Repository:
 
     # ------------------------------------------------------------------ personalities
     async def seed_personalities(self, defaults: list[dict[str, Any]], now: datetime) -> int:
-        """Insert default personalities that don't exist yet. Existing rows (possibly edited) are untouched."""
+        """Insert default personalities that don't exist yet. Existing rows keep everything the streamer edited (prompt, timing, ...); only
+        categories the defaults gained since are added to them (categories cannot be edited anywhere, so none can have been removed on
+        purpose), otherwise a character added to a job in a later version would never get it on an existing install."""
         def work(s: Session) -> int:
-            existing = set(s.execute(select(m.Personality.name)).scalars().all())
+            rows = {r.name: r for r in s.execute(select(m.Personality)).scalars().all()}
             added = 0
             for d in defaults:
-                if d["name"] not in existing:
+                row = rows.get(d["name"])
+                if row is None:
                     s.add(m.Personality(updated_at=now, **d))
                     added += 1
+                else:
+                    have = list(row.categories or [])
+                    missing = [c for c in d.get("categories", []) if c not in have]
+                    if missing:
+                        row.categories = have + missing  # a new list: SQLAlchemy does not see changes made inside a JSON list
             return added
 
         return await self._run(work)

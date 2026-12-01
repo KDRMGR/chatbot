@@ -157,6 +157,11 @@ class StreamDirector:
             return None
         return bool(state.live)
 
+    def focus_kick_channel(self) -> str | None:
+        """The Kick channel the bot is in, as a channel name (None when it is not in a Kick stream): what the eyes' video window shows."""
+        target = self.config.target(self.focus_id())
+        return self._kick_slug(target) if target is not None and target.platform == "kick" else None
+
     def focus_id(self) -> str | None:
         """The stream the bot is "in" right now: the one you selected if the bot is there, else the first on the list that is
         active. Its topic and chat memory are the ones in use."""

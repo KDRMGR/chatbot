@@ -670,10 +670,13 @@ function renderEyes(st) {
   const help = $("eyes-help");
   if (v.error) { help.textContent = v.error; help.className = "hint error"; return; }
   help.className = "hint";
-  help.textContent = v.source === "obs"
+  const pl = v.player || {};
+  help.textContent = v.source === "player"
+    ? `The bot keeps a small video-only window of ${pl.channel ? `"${pl.channel}"` : "the Kick channel it is in"} open on its PC (muted, no chat, its own browser profile) and looks at that. ${pl.open ? "The window is open." : "The window opens at the next look."} Do not minimize it; other windows may cover it. It reopens by itself if it is closed, and closes when the bot stops or you pick another source.`
+    : v.source === "obs"
     ? "In OBS: Tools > WebSocket Server Settings > Enable (port 4455). If you set a password there, store it once with scripts\\obs_login.py."
     : v.source === "screen"
-      ? "Only the window you picked is captured: the rest of this PC is never in the picture. Best source: open the player-only page https://player.kick.com/yourchannel in its own Chrome window (just the video, no chat) and pick that window. A normal Kick page also shows the chat, which holds the bot's own lines, and the bot may describe those instead of the game. Chrome shows the tab that is in front. A window hidden behind others is fine; a minimized one cannot be seen."
+      ? "Only the window you picked is captured: the rest of this PC is never in the picture. A normal Kick page also shows the chat, which holds the bot's own lines, and the bot may describe those instead of the game: prefer the first option (the bot's own video window). Chrome shows the tab that is in front. A window hidden behind others is fine; a minimized one cannot be seen."
       : "";
 }
 
