@@ -250,7 +250,7 @@ def test_the_caption_question_makes_the_picture_win_over_the_category_and_allows
 def test_the_reply_prompt_says_the_screen_beats_the_topic():
     from app.ai.prompt_manager import SAFETY_PREAMBLE
 
-    assert "What is on screen right now matters more than the topic" in SAFETY_PREAMBLE and "believe the screen" in SAFETY_PREAMBLE
+    assert "What is on screen or being said right now matters more than the topic" in SAFETY_PREAMBLE and "believe the screen" in SAFETY_PREAMBLE
 
 
 async def test_every_window_gets_a_fresh_profile_so_an_orphaned_window_can_never_swallow_the_new_one(tmp_path):

@@ -219,3 +219,20 @@ def test_the_ears_settings_are_checked(tmp_path):
     for bad in ({"ears_interval_s": 1}, {"ears_interval_s": 500}, {"ears_min_level": -1}, {"ears_min_level": 9000}):
         with pytest.raises(ValueError):
             Settings(state_dir=tmp_path, **bad)
+
+
+def test_live_content_replaces_the_stale_topic_in_an_unprompted_message_and_nothing_changes_without_it():
+    ctx = SessionContext("S", "pop'n music Lively")
+    assert "Game: pop'n music Lively" in ctx.render(700, focused=True)  # nothing seen or heard: the topic is all there is
+    ctx.heard = ["Today we talk about the Marvel and Sony deal for Spider-Man."]
+    focused = ctx.render(700, focused=True)
+    assert "pop'n music" not in focused and "whatever your angle shows" in focused  # the category may be out of date: not stated as fact
+    assert "Game: pop'n music Lively" in ctx.render(700)  # a reply to a viewer still has it, next to the picture and the sound
+    ctx.heard, ctx.screen_note = [], "A presenter in front of a map."
+    assert "whatever your angle shows" in ctx.render(700, focused=True)  # the picture counts too
+
+
+def test_the_reply_prompt_puts_what_is_said_next_to_what_is_shown():
+    from app.ai.prompt_manager import SAFETY_PREAMBLE
+
+    assert "on screen or being said right now matters more than the topic" in SAFETY_PREAMBLE and "believe the screen and the voice" in SAFETY_PREAMBLE

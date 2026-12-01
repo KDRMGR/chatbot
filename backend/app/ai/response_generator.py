@@ -18,6 +18,7 @@ from ..services.statistics import Metrics
 from .model_manager import AIUnavailable, ModelManager
 from .prompt_manager import PROACTIVE_CATEGORIES, PromptManager
 
+OUT_OF_DATE_TOPIC = "whatever your angle shows (the category set earlier may be out of date)"
 RETRY_HINTS = {
     "language": "Write the message in English only, with no Hindi words.",
     "repeat": "That was too close to something you already said. Write about something different, in different words, and start with a different word.",
@@ -107,7 +108,7 @@ class ResponseGenerator:
                 profile=profile, category=category, username=username, message=message,
                 # with one angle chosen, the other background would only be mixed into it (the same few facts in every message)
                 context_text=self._ctx.render(self._s.context_max_chars, focused=bool(self._ctx.angle), news=category is Category.QUESTION),
-                game=self._ctx.game,
+                game=OUT_OF_DATE_TOPIC if (self._ctx.angle and self._ctx.has_content) else self._ctx.game,  # live content beats a stale category
                 avoid=recent, avoid_openers=opening_words(recent), depth=depth, is_new_viewer=is_new_viewer, retry_hint=retry_hint, is_streamer=is_streamer,
                 is_voice=is_voice, viewer_note=viewer_note, speech_lang=speech_lang, liked=list(self._ctx.liked), disliked=list(self._ctx.disliked), angle=self._ctx.angle or None,
             )

@@ -9,6 +9,9 @@ from .normalizer import escape_untrusted, now_utc
 from .sensitive import is_sensitive
 
 
+OUT_OF_DATE = "whatever your angle shows (the category set earlier may be out of date)"
+
+
 class SessionContext:
     def __init__(
         self,
@@ -43,6 +46,11 @@ class SessionContext:
 
     def set_game(self, game: str) -> None:
         self.game = game
+
+    @property
+    def has_content(self) -> bool:
+        """The eyes or the ears have something fresh: what is on screen or being said is then the truth about the stream, not the topic."""
+        return bool(self.screen_note or self.heard)
 
     @property
     def game_label(self) -> str:
@@ -86,7 +94,7 @@ class SessionContext:
         ``focused``: the message has ONE chosen angle (chat/angles.py), so only who/what/when and the recent chat are given. With the About
         note, the headlines, the posts and the notes all in front of it, the small model mixed them into every message (the same character
         names and the same news item again and again)."""
-        lines = [f"Streamer: {self.streamer} | Game: {self.game_label} | Stream time: {self.duration_str()}"]
+        lines = [f"Streamer: {self.streamer} | Game: {OUT_OF_DATE if (focused and self.has_content) else self.game_label} | Stream time: {self.duration_str()}"]
         if self._events:
             lines.append("Recent events: " + "; ".join(self._events))
         shown = [line for line in self._chat if not (focused and line[2])]  # focused: the bot's own lines are already in its "do not repeat" list
