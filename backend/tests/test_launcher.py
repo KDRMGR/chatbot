@@ -421,7 +421,7 @@ async def test_ngrok_is_started_with_the_webhook_port_and_the_fixed_domain_and_i
     r = make(tmp_path, up=True, tunnel=True, provider="ngrok", lookup=lookup, domain="name.ngrok-free.dev")
     await r.l.tick()
     args, log_name = next(s for s in r.spawned if "cloudflared.exe" in s[0][0])
-    assert args[1:3] == ["http", "8787"] and args[args.index("--domain") + 1] == "name.ngrok-free.dev" and "--log" in args and log_name == "ngrok.out.log"
+    assert args[1:3] == ["http", "8787"] and args[args.index("--url") + 1] == "https://name.ngrok-free.dev" and "--log" in args and log_name == "ngrok.out.log"
     assert r.l.tunnel_url is None  # the agent is not connected yet: no address is invented
     await r.l.tick()
     assert r.l.tunnel_url is None
@@ -435,7 +435,7 @@ async def test_ngrok_is_started_with_the_webhook_port_and_the_fixed_domain_and_i
 async def test_without_a_domain_in_the_settings_ngrok_is_not_given_one(tmp_path):
     r = make(tmp_path, up=True, tunnel=True, provider="ngrok", lookup=lambda: None)
     await r.l.tick()
-    assert "--domain" not in next(s for s in r.spawned if "cloudflared.exe" in s[0][0])[0]
+    assert "--url" not in next(s for s in r.spawned if "cloudflared.exe" in s[0][0])[0]
 
 
 async def test_a_tunnel_program_that_exits_is_started_again_only_after_a_pause_and_its_address_is_dropped(tmp_path):

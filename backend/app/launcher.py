@@ -58,10 +58,14 @@ def _parse_time(value: Any) -> datetime | None:
 
 def find_ngrok() -> str | None:
     """Where ngrok is installed (winget puts it in its Packages folder and a link in WinGet\\Links), or None."""
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        own = Path(local) / "stealthbot" / "bin" / "ngrok.exe"  # a copy kept for the bot, so it does not depend on where a download lives
+        if own.exists():
+            return str(own)
     found = shutil.which("ngrok")
     if found:
         return found
-    local = os.environ.get("LOCALAPPDATA")
     if local:
         winget = Path(local) / "Microsoft" / "WinGet"
         for candidate in (winget / "Links" / "ngrok.exe", *sorted((winget / "Packages").glob("Ngrok.Ngrok*/ngrok.exe"))):
@@ -243,7 +247,7 @@ class Launcher:
         if self._provider == "ngrok":
             args = [exe, "http", str(self._tunnel_port), "--log", str(self._tunnel_log), "--log-format", "json"]
             if self._ngrok_domain:
-                args += ["--domain", self._ngrok_domain]
+                args += ["--url", f"https://{self._ngrok_domain}"]  # current agents (3.36): --url; the old --domain flag is gone
             self.tunnel = self._spawn(args, self._backend, self._logs / "ngrok.out.log")
         else:
             self.tunnel = self._spawn([exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{self._tunnel_port}",
