@@ -110,5 +110,25 @@ class OllamaClient:
             done_reason=data.get("done_reason"),
         )
 
+    async def transcribe(self, model: str, wav: bytes, *, timeout: float) -> str:
+        """Speech in a WAV file to text with an audio-capable model (Ollama's OpenAI-compatible ``/v1/audio/transcriptions``)."""
+        try:
+            async with asyncio.timeout(timeout):
+                resp = await self._http.post("/v1/audio/transcriptions", data={"model": model}, files={"file": ("audio.wav", wav, "audio/wav")}, timeout=timeout)
+        except TimeoutError as exc:
+            raise OllamaTimeout("transcription exceeded the time allowed") from exc
+        except httpx.TimeoutException as exc:
+            raise OllamaTimeout("transcription timed out") from exc
+        except httpx.TransportError as exc:
+            raise OllamaUnavailable(f"cannot reach Ollama: {exc.__class__.__name__}") from exc
+        if resp.status_code == 404:
+            raise OllamaModelMissing(resp.text[:200])
+        if resp.status_code >= 400:
+            raise OllamaServerError(f"HTTP {resp.status_code}: {resp.text[:200]}")
+        try:
+            return str(resp.json().get("text") or "")
+        except ValueError as exc:
+            raise OllamaServerError("the answer was not JSON") from exc
+
     async def unload(self, model: str, timeout: float = 10.0) -> None:
         await self._request("POST", "/api/generate", json={"model": model, "keep_alive": 0}, timeout=timeout)

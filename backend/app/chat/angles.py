@@ -20,11 +20,11 @@ from typing import Any, Callable
 
 from .sensitive import is_sensitive
 
-WEIGHTS = {"screen": 4.0, "buzz": 3.0, "headline": 2.0, "notes": 2.0, "chat": 2.0, "about": 1.0}
+WEIGHTS = {"heard": 4.0, "screen": 4.0, "buzz": 3.0, "headline": 2.0, "notes": 2.0, "chat": 2.0, "about": 1.0}
 SCREEN_ANGLE_CHARS = 520  # the picture, what came before it and what is known about its title need room; the other kinds stay at 260
 SCREEN_BOOST = 3.0  # the picture counts three times as much while the eyes are working ...
 TOPIC_SCALE_WHEN_SEEING = 0.25  # ... and anything that comes from the topic a quarter as much
-COOLDOWN_S = {"screen": 600.0, "buzz": 3600.0, "headline": 3600.0, "notes": 1200.0, "chat": 300.0, "about": 3600.0}
+COOLDOWN_S = {"heard": 240.0, "screen": 600.0, "buzz": 3600.0, "headline": 3600.0, "notes": 1200.0, "chat": 300.0, "about": 3600.0}
 SAME_TOPIC = 0.6  # share of the smaller wording's content words that the other one also has
 _STOP = frozenset(
     "the and but for with that this these those your yours they them have has had were been very just really also than then there here what when "
@@ -55,9 +55,13 @@ class AnglePicker:
         # CONTENT FIRST. While the eyes have a fresh description, what is on screen dominates, and what comes from the TOPIC (online posts,
         # headlines, the background note, notes about the stream) is a rare fallback: the topic is what the stream's category says, and a
         # stream filed under a music game that was really a news show kept getting messages about the music game's characters.
-        seeing = bool(ctx.screen_note)
+        heard = [h for h in getattr(ctx, "heard", []) if h]
+        seeing = bool(ctx.screen_note) or bool(heard)  # eyes or ears working
         topic_scale = TOPIC_SCALE_WHEN_SEEING if seeing else 1.0
-        if seeing:
+        if heard:
+            out.append(("heard", "What the stream's sound said a moment ago (a machine's transcription, may contain mistakes): " + " | ".join(heard[-2:]),
+                        WEIGHTS["heard"] * SCREEN_BOOST))
+        if ctx.screen_note:
             earlier = getattr(ctx, "screen_previous", "")
             log = [s for s in getattr(ctx, "scene_log", []) if s][-3:]
             facts = getattr(ctx, "screen_facts", "")

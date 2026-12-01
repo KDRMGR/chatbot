@@ -40,7 +40,7 @@ COMMANDS: dict[str, tuple[str, frozenset[str]]] = {
                         frozenset({"auto_select", "failover_after_s", "poll_interval_s", "youtube_channel_probe_s"})),
     "set_topic": ("/api/topic", frozenset({"game", "hint", "notes", "lookup", "news", "target_id"})),
     "set_language": ("/api/language", frozenset({"language"})),
-    "set_vision": ("/api/vision", frozenset({"source", "window", "window_id"})),
+    "set_vision": ("/api/vision", frozenset({"source", "window", "window_id", "ears"})),
     "list_windows": ("/api/vision/windows", frozenset()),  # the open windows to pick from; the answer is stored in the command's result (admin/bot only)
     "look_now": ("/api/vision/look", frozenset()),
     "set_research": ("/api/research", frozenset({"enabled"})),

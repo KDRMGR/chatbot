@@ -133,6 +133,8 @@ class VisionService:
         self._obs, self._capture, self._clock, self._sleep = obs, capture, clock, sleep
         self._capture_window, self._lister, self._pid_of = capture_window, lister, pid_of
         self._channel, self._launcher, self._kill, self._app_of = channel, launcher, kill, app_of
+        self.ears = bool(getattr(settings, "ears_enabled", False))  # listen to the video window's sound (then it is not muted)
+        self.ears_info: dict[str, Any] = {}  # what the listening is doing (set by ears/service.py), shown in the panel
         self._player_dir = Path(getattr(settings, "data_dir", None) or tempfile.gettempdir()) / "player"  # the window's own profile, and the pid file
         self._proc: Any = None  # the video window the bot opened (``player`` source)
         self._player_channel = ""
@@ -166,7 +168,7 @@ class VisionService:
     def _clear_pick(self) -> None:
         self.window_id, self.window_pid, self.window_title, self.window_app = 0, 0, "", ""
 
-    async def configure(self, source: str | None = None, window: str | None = None, window_id: int | None = None) -> None:
+    async def configure(self, source: str | None = None, window: str | None = None, window_id: int | None = None, ears: bool | None = None) -> None:
         """``window_id`` is a window handle from ``windows()`` (0 = forget the pick). Everything is checked before anything is changed."""
         if source is not None and source not in SOURCES:
             raise ValueError(f"vision source must be one of {', '.join(SOURCES)}")
@@ -177,6 +179,9 @@ class VisionService:
                 raise ValueError("that window is not open any more: look for your windows again")
         if source is not None:
             self.source = source
+        if ears is not None and bool(ears) != self.ears:
+            self.ears = bool(ears)
+            await asyncio.to_thread(self._close_player)  # reopened with the sound on (or off)
         if self.source != "player":
             await asyncio.to_thread(self._close_player)  # the bot's own video window is not kept open for another source
         else:
@@ -197,7 +202,7 @@ class VisionService:
         if self._save:
             try:
                 await self._save({"source": self.source, "window": self.window, "window_id": self.window_id, "window_pid": self.window_pid,
-                                  "window_title": self.window_title, "window_app": self.window_app})
+                                  "window_title": self.window_title, "window_app": self.window_app, "ears": self.ears})
             except Exception:  # noqa: BLE001 - bookkeeping must never break the bot
                 logger.exception("could not save the vision settings")
         self._wake.set()
@@ -212,6 +217,7 @@ class VisionService:
                 self.window_id = self.window_pid = 0
             self.window_title = str(saved.get("window_title") or "")[:80]
             self.window_app = str(saved.get("window_app") or "")[:40]
+            self.ears = bool(saved.get("ears", self.ears))
             if not self.window_id:
                 self._clear_pick()
 
@@ -248,6 +254,10 @@ class VisionService:
         except OSError:
             pass
 
+    def player_pid(self) -> int | None:
+        """The process that owns the bot's video window, while it is open (what the ears listen to)."""
+        return self._proc.pid if self._proc is not None and self._proc.poll() is None else None
+
     def close(self) -> None:
         """The bot is stopping: the video window it opened goes with it."""
         self._close_player()
@@ -264,7 +274,7 @@ class VisionService:
         # browser started on the same profile would hand its window to that old process and exit, so the bot would never find "its" window.
         profile = self._player_dir / f"profile-{int(time.time() * 1000)}"
         try:
-            self._proc = await asyncio.to_thread(self._launcher, channel, profile)
+            self._proc = await asyncio.to_thread(self._launcher, channel, profile, mute=not self.ears)
         except (OSError, ValueError) as exc:
             raise CaptureError(f"could not open the video window: {exc}") from exc
         self._player_channel = channel
@@ -422,4 +432,5 @@ class VisionService:
                 "state": state, "error": self.error,
                 "caption": self.caption if self.is_fresh() else None, "age_s": age, "looks": self.looks, "changes": self.changes,
                 "interval_s": self._s.vision_interval_s, "options": list(SOURCES),
-                "player": {"channel": self._player_channel or (self._channel() or ""), "open": self._proc is not None and self._proc.poll() is None}}
+                "player": {"channel": self._player_channel or (self._channel() or ""), "open": self._proc is not None and self._proc.poll() is None},
+                "ears": {"on": self.ears, **self.ears_info}}

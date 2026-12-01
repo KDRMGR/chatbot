@@ -657,6 +657,11 @@ function renderEyes(st) {
   const sel = $("sel-vision");
   if (document.activeElement !== sel) sel.value = v.source;
   $("field-vision-window").hidden = v.source !== "screen";
+  const ears = v.ears || {};
+  $("field-ears").hidden = v.source !== "player";   // listening needs the bot's own video window
+  if (document.activeElement !== $("chk-ears")) $("chk-ears").checked = !!ears.on;
+  $("ears-info").textContent = !ears.on ? "" : ears.error ? `Ears problem: ${ears.error}` : ears.last ? `It heard: "${ears.last}"` : ears.listening ? "Listening... nothing said yet (or it is quiet)." : "Starting to listen...";
+  $("ears-info").className = `hint${ears.on && ears.error ? " error" : ""}`;
   const picked = $("vision-picked");
   if (v.window_id) { picked.textContent = `Looking at: ${v.window_title || "the window you picked"}${v.window_app ? ` (${v.window_app})` : ""}`; picked.className = "hint ok"; }
   else if (v.window) { picked.textContent = `Looking at the window whose title contains "${v.window}" (set on the PC).`; picked.className = "hint ok"; }
@@ -865,6 +870,10 @@ function wire() {
   on("sel-vision", "change", async () => {
     const entry = await send("set_vision", { source: $("sel-vision").value });
     sayAndHold("eyes-msg", entry.ok ? "Saved." : entry.text, entry.ok ? "ok" : "error");
+  });
+  on("chk-ears", "change", async () => {
+    const entry = await send("set_vision", { ears: $("chk-ears").checked });
+    sayAndHold("eyes-msg", entry.ok ? ($("chk-ears").checked ? "Ears on: the video window reopens with its sound." : "Ears off.") : entry.text, entry.ok ? "ok" : "error");
   });
   on("btn-find-windows", "click", findWindows);
   on("chk-all-windows", "change", () => { const st = latest && latest.data; renderWindowChoices(st && st.vision); });

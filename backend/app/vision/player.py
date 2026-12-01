@@ -67,11 +67,12 @@ def corner_position(size: tuple[int, int] = WINDOW_SIZE) -> tuple[int, int] | No
     return width - size[0] - 20, height - size[1] - 70  # above the taskbar
 
 
-def player_args(browser: str, channel: str, profile_dir: Path, position: tuple[int, int] | None = None) -> list[str]:
+def player_args(browser: str, channel: str, profile_dir: Path, position: tuple[int, int] | None = None, mute: bool = True) -> list[str]:
     where = [f"--window-position={position[0]},{position[1]}"] if position else []
+    sound = ["--mute-audio"] if mute else []  # listening needs the sound: it then plays on this PC
     return [
         browser, f"--app={player_url(channel)}", f"--user-data-dir={profile_dir}",  # its own profile: not the person's sign-ins, history or extensions
-        *where, "--mute-audio", "--no-first-run", "--no-default-browser-check", "--disable-extensions", f"--window-size={WINDOW_SIZE[0]},{WINDOW_SIZE[1]}",
+        *where, *sound, "--no-first-run", "--no-default-browser-check", "--disable-extensions", f"--window-size={WINDOW_SIZE[0]},{WINDOW_SIZE[1]}",
         "--autoplay-policy=no-user-gesture-required",  # plays without a click
         "--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",  # keep painting when covered
     ]
@@ -87,14 +88,14 @@ def kill_tree(pid: int) -> None:
             logger.info("Closed the video window (pid %s)", pid)
 
 
-def launch_player(channel: str, profile_dir: Path, browser: str | None = None) -> Any:
+def launch_player(channel: str, profile_dir: Path, browser: str | None = None, mute: bool = True) -> Any:
     """Open the video-only window for this channel. Returns the started process (its ``pid`` owns the window)."""
     exe = browser or find_browser()
     if not exe:
         raise OSError("neither Chrome nor Edge was found on this PC")
     profile_dir.mkdir(parents=True, exist_ok=True)
     logger.info("Opening the video window for %s", channel)
-    return subprocess.Popen(player_args(exe, channel, profile_dir, corner_position()), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    return subprocess.Popen(player_args(exe, channel, profile_dir, corner_position(), mute), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
 
 
 def remove_old_profiles(player_dir: Path, keep: Path) -> int:

@@ -446,7 +446,7 @@ async def test_the_source_is_validated_saved_and_restored():
         await r.svc.configure("webcam")
     await r.svc.configure("obs", "  My   Game  ")
     assert r.svc.source == "obs" and r.svc.window == "My Game"
-    assert r.saved[-1] == {"source": "obs", "window": "My Game", "window_id": 0, "window_pid": 0, "window_title": "", "window_app": ""}
+    assert r.saved[-1] == {"source": "obs", "window": "My Game", "window_id": 0, "window_pid": 0, "window_title": "", "window_app": "", "ears": False}
     fresh = make(source="off")
     fresh.svc.restore(r.saved[-1])
     assert (fresh.svc.source, fresh.svc.window) == ("obs", "My Game")

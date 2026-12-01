@@ -517,12 +517,14 @@ async def vision_change(request: Request) -> JSONResponse:
     (0 forgets the pick). Saved. The picture never leaves this PC."""
     c = _c(request)
     body = await _json_body(request)
-    errors = [{"loc": [k], "msg": "unknown setting"} for k in (body if isinstance(body, dict) else []) if k not in ("source", "window", "window_id")]
+    errors = [{"loc": [k], "msg": "unknown setting"} for k in (body if isinstance(body, dict) else []) if k not in ("source", "window", "window_id", "ears")]
     if not isinstance(body, dict) or not body:
         errors.append({"loc": ["body"], "msg": "give source, window and/or window_id"})
     for key in ("source", "window"):
         if isinstance(body, dict) and key in body and not isinstance(body[key], str):
             errors.append({"loc": [key], "msg": "must be text"})
+    if isinstance(body, dict) and "ears" in body and not isinstance(body["ears"], bool):
+        errors.append({"loc": ["ears"], "msg": "must be true or false"})
     if isinstance(body, dict) and "window_id" in body:
         value = body["window_id"]
         if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < 2**32:
@@ -530,7 +532,7 @@ async def vision_change(request: Request) -> JSONResponse:
     if errors:
         raise ValidationFailed(errors)
     try:
-        await c.vision.configure(body.get("source"), body.get("window"), body.get("window_id"))
+        await c.vision.configure(body.get("source"), body.get("window"), body.get("window_id"), body.get("ears"))
     except ValueError as exc:
         raise ValidationFailed([{"loc": ["source" if "source" in str(exc) else "window_id"], "msg": str(exc)}]) from exc
     return JSONResponse(c.vision.snapshot())

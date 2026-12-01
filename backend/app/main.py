@@ -51,6 +51,7 @@ from .knowledge.research import Researcher
 from .knowledge.social import REDDIT_KEY, SocialBuzz
 from .learning.service import LearningService
 from .vision.obs import CREDENTIAL_KEY as OBS_KEY, ObsClient
+from .ears.service import EarsService
 from .vision.service import VisionService
 from .relay.service import RelayService
 from .relay.voice import make_voice_handler
@@ -247,6 +248,7 @@ def create_app(
             facts=lambda title: researcher.lookup_title(title),  # what is known about a title the picture shows (researcher is created just below)
             should_look=lambda: controls.ai_enabled and cfg.ai_enabled and chat_is_idle() and streaming_now())
         learning = LearningService(cfg, model_manager, context, lexicon, save=save_learning, idle=chat_is_idle, vision=vision)
+        ears = EarsService(cfg, model_manager, context, lexicon, vision)  # listens to the video window's sound when the panel's Ears switch is on
         researcher = Researcher(cfg, topic, context)
 
         def reddit_credentials() -> dict[str, Any] | None:
@@ -357,6 +359,7 @@ def create_app(
             asyncio.create_task(processor.run_approval_sweeper(), name="approval-sweeper"),
             asyncio.create_task(director.run(), name="stream-director"),
             asyncio.create_task(vision.run(), name="eyes"),
+            asyncio.create_task(ears.run(), name="ears"),
             asyncio.create_task(learning.run(), name="learning"),
             asyncio.create_task(social.run_loop(), name="social-buzz"),
             asyncio.create_task(topic.run_loop(), name="topic-lookup"),  # looks the topic up at start, after a switch, and keeps headlines fresh
@@ -371,6 +374,7 @@ def create_app(
             for task in background:
                 task.cancel()
             await asyncio.gather(*background, return_exceptions=True)
+            await asyncio.to_thread(ears.close)
             await asyncio.to_thread(vision.close)  # the video window the eyes opened goes with the bot
             if relay is not None:
                 await relay.aclose()

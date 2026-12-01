@@ -20,7 +20,7 @@ async def test_a_picked_window_is_captured_by_its_handle_and_never_by_its_title(
     snap = r.svc.snapshot()
     assert snap["window_id"] == 111 and snap["window_title"] == "Live - Kick - Google Chrome" and snap["needs_window"] is False
     assert r.saved[-1] == {"source": "screen", "window": "", "window_id": 111, "window_pid": 4242,
-                           "window_title": "Live - Kick - Google Chrome", "window_app": "chrome.exe"}
+                           "window_title": "Live - Kick - Google Chrome", "window_app": "chrome.exe", "ears": False}
 
 
 async def test_picking_a_window_that_is_not_open_changes_nothing():

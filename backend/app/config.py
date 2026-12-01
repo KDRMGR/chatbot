@@ -176,6 +176,9 @@ class Settings:
     reply_target_min_words: int = 6  # what the prompt asks the model for: a viewer types a few words, not a paragraph (live chat showed 20-35 word replies)
     reply_min_words: int = 4  # the guard rejects replies with fewer real words than this (emoji do not count): "yeh, seriously? 🤯" says nothing
     reply_max_words: int = 26
+    ears_enabled: bool = False  # the bot listens to the stream's sound (needs vision_source=player; the video window then plays its sound on this PC)
+    ears_interval_s: float = 20.0  # how often what was heard is transcribed
+    ears_min_level: float = 120.0  # quieter than this (0-32768) counts as silence and is not sent to the model
     take_probability: float = 0.25  # share of the messages GUY starts itself that are a real TAKE (two short sentences with a reason), Kick only
     take_min_words: int = 22
     take_max_words: int = 48
@@ -332,6 +335,8 @@ class Settings:
             raise ValueError(f"kick_events must be a non-empty subset of {sorted(KICK_SUPPORTED_EVENTS)} (got {unknown or 'none'})")
         if not 0.0 <= self.take_probability <= 1.0 or not 8 <= self.take_min_words < self.take_max_words <= 80:
             raise ValueError("take_probability must be between 0 and 1, take_min_words at least 8 and below take_max_words, which is at most 80")
+        if not 5 <= self.ears_interval_s <= 120 or not 0 <= self.ears_min_level <= 5000:
+            raise ValueError("ears_interval_s must be 5-120 seconds and ears_min_level 0-5000")
         if self.tunnel_provider not in ("cloudflare", "ngrok"):
             raise ValueError("tunnel_provider must be cloudflare or ngrok")
         if self.ngrok_domain and not re.fullmatch(r"[a-z0-9]([a-z0-9.-]{1,98}[a-z0-9])", self.ngrok_domain):

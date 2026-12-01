@@ -135,6 +135,19 @@ class ModelManager:
             self._last_success = self._clock()
             return result.content
 
+    async def listen(self, wav: bytes) -> str | None:
+        """What was said in this audio, with the (audio-capable) primary model. None when it is busy with a reply: listening is never worth
+        keeping a viewer waiting. Raises AIUnavailable (for example a model without ears)."""
+        if self._sem.locked() or self._clock() < self._down_until:
+            return None
+        async with self._sem:
+            try:
+                text = await self._client.transcribe(self._primary, wav, timeout=min(30.0, float(self._s.generation_timeout_s) * 2))
+            except OllamaError as exc:
+                raise AIUnavailable(f"the model could not listen ({exc.__class__.__name__})") from exc
+            self._last_success = self._clock()
+            return text
+
     def interrupt_look(self) -> bool:
         """A viewer wrote: stop looking at a picture right now if a look is running. Returns True if one was cancelled."""
         task = self._look_task

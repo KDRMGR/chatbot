@@ -74,7 +74,14 @@ class Rig:
         self.ctx = SessionContext("S", "pop'n music")
         self.models = FakeModels()
 
-        def launcher(channel, profile):
+        self.mute_flags: list[bool] = []
+        self.saved: list[dict] = []
+
+        async def save(state):
+            self.saved.append(state)
+
+        def launcher(channel, profile, **kw):
+            self.mute_flags.append(kw.get("mute", True))
             if self.fail_launch:
                 raise self.fail_launch
             self.launched.append((channel, profile))
@@ -95,7 +102,7 @@ class Rig:
         async def sleep(seconds):
             self.clock.t += seconds
 
-        self.svc = VisionService(settings, self.models, self.ctx, LEX, clock=self.clock, sleep=sleep, capture_window=capture_window, lister=lister,
+        self.svc = VisionService(settings, self.models, self.ctx, LEX, clock=self.clock, sleep=sleep, save=save, capture_window=capture_window, lister=lister,
                                  channel=lambda: self.channel, launcher=launcher, kill=self.killed.append, app_of=lambda pid: "chrome.exe")
 
 
