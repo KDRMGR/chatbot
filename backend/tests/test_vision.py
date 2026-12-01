@@ -344,8 +344,8 @@ async def test_a_look_describes_the_picture_and_puts_one_sentence_in_the_context
 
 def test_the_prompt_forbids_reading_out_text_and_personal_information():
     assert "never read out usernames, handles" in CAPTION_PROMPT and "personal information" in CAPTION_PROMPT and "ONE sentence" in CAPTION_PROMPT
-    assert 'category is "GTA VI"' in caption_prompt("GTA VI") and "believe the picture" in caption_prompt("GTA VI") and "{about}" not in caption_prompt("") and "category" not in caption_prompt("")
-    assert caption_prompt(chr(182) * 200).count(chr(182)) == 60 and "streamer" in caption_prompt("")  # a corner camera is described as the streamer
+    assert "GTA VI" not in caption_prompt("GTA VI") and caption_prompt("GTA VI") == caption_prompt("") and "{about}" not in caption_prompt("")  # no topic is ever put in
+    assert chr(182) not in caption_prompt(chr(182) * 200) and "streamer" in caption_prompt("")  # a corner camera is described as the streamer
 
 
 async def test_it_looks_at_the_window_named_in_the_settings():

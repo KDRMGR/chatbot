@@ -67,3 +67,14 @@ async def test_an_everyday_message_is_answered_without_the_news_and_a_question_g
     fake_ollama.reply = "there is a birthday event announced"
     await c.processor.submit(ChatMessage(platform=Platform.SIMULATOR, viewer_id="b", username="b", message="what is the latest news about this game?"))
     assert "birthday event" in fake_ollama.real_calls[-1]["messages"][1]["content"]
+
+
+def test_a_reply_made_of_one_word_and_an_emoji_is_not_sent_and_a_real_short_one_is():
+    from app.config import Settings
+
+    minimum = Settings().reply_min_words
+    assert minimum == 4
+    assert clean_reply("yeh, seriously? \U0001F92F", lexicon=LEX, recent=[], min_words=minimum).reason == "too_short"  # two words and an emoji
+    assert clean_reply("\U0001F525 \U0001F525 \U0001F525 \U0001F525 ok", lexicon=LEX, recent=[], min_words=minimum).reason == "too_short"  # emoji are not words
+    assert clean_reply("that was a clean play \U0001F389", lexicon=LEX, recent=[], min_words=minimum).text == "that was a clean play \U0001F389"
+    assert clean_reply("hey rahul, welcome in!", lexicon=LEX, recent=[], min_words=minimum).text  # a short greeting still goes out

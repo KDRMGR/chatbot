@@ -174,7 +174,7 @@ class Settings:
     conversation_sticky_s: float = 120.0  # a viewer who is talking with the bot keeps getting answers from the same personality
     conversation_personality: str = "ChatBuddy"  # the one that talks with the streamer (their voice and typed messages)
     reply_target_min_words: int = 6  # what the prompt asks the model for: a viewer types a few words, not a paragraph (live chat showed 20-35 word replies)
-    reply_min_words: int = 3  # the guard only rejects replies shorter than this
+    reply_min_words: int = 4  # the guard rejects replies with fewer real words than this (emoji do not count): "yeh, seriously? 🤯" says nothing
     reply_max_words: int = 26
     similarity_threshold: float = 0.85
     recent_reply_memory: int = 20

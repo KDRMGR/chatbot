@@ -117,6 +117,11 @@ def _strip_filler(text: str, min_words: int) -> str:
     return rest[:1].upper() + rest[1:] if word_count(rest) >= min_words else text
 
 
+def _real_words(text: str) -> int:
+    """Words that contain a letter or a digit (an emoji or a lone '?!' is not a word)."""
+    return sum(1 for token in text.split() if any(ch.isalnum() for ch in token))
+
+
 def _first_word(text: str) -> str:
     m = re.match(r"\W*([\w']+)", text)
     return m.group(1).casefold() if m else ""
@@ -288,7 +293,7 @@ def clean_reply(
         text = _drop_name(text, streamer, min_words)
 
     text = fit_to_limit(truncate_words(text, max_words), max_chars)
-    if word_count(text) < min_words:
+    if _real_words(text) < min_words:  # emoji and bare punctuation are not words: "yeh, seriously? 🤯" says almost nothing
         return GuardResult(None, "too_short")
 
     key = compare_key(text)

@@ -47,11 +47,11 @@ CAPTION_PROMPT = (
 
 
 def caption_prompt(topic: str = "") -> str:
-    """The question put to the vision model. The stream's category is only a weak hint: a live chat showed a "music game" stream that was
-    really a news show, and a prompt that said "a live stream of <the music game>" pulls a small model toward the wrong answer."""
-    topic = " ".join(str(topic or "").replace('"', "").split())[:60]
-    about = f' (its category is "{topic}", but the streamer may be showing something else: believe the picture)' if topic else ""
-    return CAPTION_PROMPT.format(about=about)
+    """The question put to the vision model. It is given NO category or topic. A live chat showed a "music game" stream that was really a
+    news show, and even "its category is X, but believe the picture" made the small model answer "likely a live stream of X": it hedges
+    toward whatever it is told. The replying model gets the topic and the picture together and is told the picture wins; the cost here is
+    that the description will not name a game it is not sure of. (``topic`` is accepted so callers need not change; it is not used.)"""
+    return CAPTION_PROMPT.format(about="")
 _LEAD = re.compile(r"^\s*(?:the|this)\s+(?:screenshot|image|picture|screen)\s+(?:shows|depicts|displays|is of|captures)\s*[:,]?\s*", re.I)
 _WORDS = re.compile(r"[a-z0-9]{3,}")
 MAX_CAPTION_CHARS = 230

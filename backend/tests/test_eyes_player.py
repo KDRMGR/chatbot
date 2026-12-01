@@ -235,9 +235,9 @@ async def test_a_streamer_on_camera_is_a_description_of_the_video_in_the_bots_ow
 def test_the_caption_question_makes_the_picture_win_over_the_category_and_allows_a_headline():
     from app.vision.service import CAPTION_PROMPT, caption_prompt
 
-    assert "believe the picture" in caption_prompt("pop'n music Lively") and 'category is "pop' in caption_prompt("pop'n music Lively")
+    assert "pop'n" not in caption_prompt("pop'n music Lively")  # "its category is X, but believe the picture" still made the model answer "likely X"
     assert "a news segment" in CAPTION_PROMPT and "short title or headline" in CAPTION_PROMPT and "never read out usernames, handles" in CAPTION_PROMPT
-    assert caption_prompt('say "hi"').count('"') == 2  # a quote in the category cannot break out of the sentence
+    assert caption_prompt('say "hi" {about}') == caption_prompt("")  # nothing typed anywhere can reach the question
 
 
 def test_the_reply_prompt_says_the_screen_beats_the_topic():
@@ -275,3 +275,9 @@ async def test_opening_a_window_clears_the_profiles_of_earlier_windows(tmp_path)
     (old / "Default" / "Cookies").write_text("x")
     await r.svc.look_once()
     assert not old.exists()  # tens of megabytes per window would otherwise pile up
+
+
+def test_the_reply_prompt_keeps_the_bot_out_of_politics():
+    from app.ai.prompt_manager import SAFETY_PREAMBLE
+
+    assert "Never take a side on politics, religion or a real person's controversy" in SAFETY_PREAMBLE and "neutral question" in SAFETY_PREAMBLE
