@@ -21,6 +21,8 @@ from typing import Any, Callable
 from .sensitive import is_sensitive
 
 WEIGHTS = {"screen": 4.0, "buzz": 3.0, "headline": 2.0, "notes": 2.0, "chat": 2.0, "about": 1.0}
+SCREEN_BOOST = 3.0  # the picture counts three times as much while the eyes are working ...
+TOPIC_SCALE_WHEN_SEEING = 0.25  # ... and anything that comes from the topic a quarter as much
 COOLDOWN_S = {"screen": 600.0, "buzz": 3600.0, "headline": 3600.0, "notes": 1200.0, "chat": 300.0, "about": 3600.0}
 SAME_TOPIC = 0.6  # share of the smaller wording's content words that the other one also has
 _STOP = frozenset(
@@ -49,17 +51,22 @@ class AnglePicker:
 
     def candidates(self, ctx: Any) -> list[tuple[str, str, float]]:
         out: list[tuple[str, str, float]] = []
-        if ctx.screen_note:
+        # CONTENT FIRST. While the eyes have a fresh description, what is on screen dominates, and what comes from the TOPIC (online posts,
+        # headlines, the background note, notes about the stream) is a rare fallback: the topic is what the stream's category says, and a
+        # stream filed under a music game that was really a news show kept getting messages about the music game's characters.
+        seeing = bool(ctx.screen_note)
+        topic_scale = TOPIC_SCALE_WHEN_SEEING if seeing else 1.0
+        if seeing:
             earlier = getattr(ctx, "screen_previous", "")
             # what it showed a little earlier, so the message can be about what CHANGED (a fight started, a level ended, a new song)
-            out.append(("screen", f"On screen right now: {ctx.screen_note}" + (f" A little earlier: {earlier}" if earlier else ""), WEIGHTS["screen"]))
-        out += [("buzz", f"People online are saying: {line}", WEIGHTS["buzz"]) for line in getattr(ctx, "buzz", [])[:4]]
-        out += [("headline", f"In the news: {h}", WEIGHTS["headline"]) for h in ctx.topic_headlines[:4]]
+            out.append(("screen", f"On screen right now: {ctx.screen_note}" + (f" A little earlier: {earlier}" if earlier else ""), WEIGHTS["screen"] * SCREEN_BOOST))
+        out += [("buzz", f"People online are saying: {line}", WEIGHTS["buzz"] * topic_scale) for line in getattr(ctx, "buzz", [])[:4]]
+        out += [("headline", f"In the news: {h}", WEIGHTS["headline"] * topic_scale) for h in ctx.topic_headlines[:4]]
         if ctx.memory_note:
-            out.append(("notes", f"What has been happening on this stream: {ctx.memory_note}", WEIGHTS["notes"]))
+            out.append(("notes", f"What has been happening on this stream: {ctx.memory_note}", WEIGHTS["notes"] * topic_scale))
         out += [("chat", f"Chat said: {line}", WEIGHTS["chat"]) for line in ctx.recent_viewer_lines(2)]
         if ctx.topic_notes:
-            out.append(("about", f"About {ctx.game_label}: {ctx.topic_notes[:200]}", WEIGHTS["about"]))
+            out.append(("about", f"About {ctx.game_label}: {ctx.topic_notes[:200]}", WEIGHTS["about"] * topic_scale))
         return [c for c in out if not is_sensitive(c[1])]
 
     def _recently_used(self, kind: str, text: str, now: float) -> bool:

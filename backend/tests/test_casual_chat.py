@@ -220,3 +220,26 @@ def test_a_screen_angle_carries_what_it_showed_a_little_earlier_so_the_message_c
     ctx2 = SessionContext("S", "x")
     ctx2.screen_note = "A boss fight starts."
     assert AnglePicker().pick(ctx2, prefer="screen") == "On screen right now: A boss fight starts."  # no earlier picture: nothing added
+
+
+def test_while_the_eyes_work_the_picture_dominates_and_the_topic_is_a_rare_fallback():
+    """A stream filed under a music game that was really a news show kept getting messages about the music game's characters."""
+    def mix(screen_note):
+        counts = {"screen": 0, "buzz": 0, "headline": 0, "about": 0, "notes": 0}
+        for seed in range(400):
+            ctx = SessionContext("S", "pop'n music")
+            ctx.screen_note = screen_note
+            ctx.buzz = ["Reddit: new song pack leaked"]
+            ctx.topic_headlines = ["Pastel-kun birthday event announced"]
+            ctx.topic_notes = "Pop'n music is a rhythm game series."
+            ctx.memory_note = "chat liked the last song"
+            picked = AnglePicker(random.Random(seed)).pick(ctx)
+            for kind, prefix in (("screen", "On screen"), ("buzz", "People online"), ("headline", "In the news"), ("about", "About"), ("notes", "What has been")):
+                counts[kind] += picked.startswith(prefix)
+        return counts
+
+    seeing = mix("A presenter stands in front of a map of India.")
+    blind = mix("")
+    assert seeing["screen"] > 0.8 * 400 and seeing["screen"] > 10 * max(seeing["buzz"], seeing["headline"], seeing["about"], seeing["notes"])  # measured: 85%, 14x
+    assert blind["screen"] == 0 and min(blind["buzz"], blind["headline"], blind["about"], blind["notes"]) > 40  # without eyes, the topic angles are as before
+    assert sum(seeing[k] for k in ("buzz", "headline", "about", "notes")) > 0  # still possible, just rare: a scene that was already talked about does not repeat
